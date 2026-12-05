@@ -36,7 +36,7 @@ First-class support: **Apple Silicon Macs** and mainstream Linux distributions â
    - "Make flashcards from the PDFs in this folder."
    - "Make a deck from these lecture slides. Call it BIO 101."
    - "Make flashcards from this video: <URL>."
-4. Answer the one or two questions it asks, then wait. It writes the deck, starts a local review page, and gives you the link.
+4. Usually it asks no questions; answer the one question only if something is genuinely ambiguous, then wait. It writes the deck, starts a local review page, and gives you the link.
 5. Open the review page, proofread the cards on the page, score them, and comment on anything wrong. Finish the review when you are done.
 6. Import the `.apkg` with **File â†’ Import** in Anki. The file is in the folder you started from.
 
@@ -51,7 +51,7 @@ Do the review. It is where bad cards get fixed before they reach Anki. If no hum
 
 You do not need Microsoft Office or LibreOffice. If a file cannot be extracted, the tool reports it instead of converting it.
 
-Images are on by default for slides, video, and figure-heavy PDFs. You can say no. For video, it asks before pulling frames. Cards get one image by default, or two when both are needed.
+Images are on by default for slides, video, and figure-heavy PDFs. You can say no. For video, frames follow the source/image default; say no if you do not want them. Cards get one image by default, or two when both are needed.
 
 ## Updating an existing deck
 

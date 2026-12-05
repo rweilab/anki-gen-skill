@@ -9,6 +9,48 @@ Do not use it as a runtime reference.
 Behaviour changes, leading with the why; the rule or section carries the full reasoning. Kept short
 because these are the failures that are invisible until they bite.
 
+- **A warning on the model's own card is a suggestion; the model keeps its answer.** Surplus checks
+  that must change behaviour are errors with an exact fix or a build refusal. An unscoped single-card
+  count warning produced filler; the replacement is family-specific: budget-2 KCs error on one card,
+  budget-1 KCs may stay single. The same-decision and cloze-leak checks are deterministic for the
+  same reason.
+
+### v1.6.0 profile lessons
+
+- **A review decision the model can set itself will be set.** "Review: no review" is caller-only;
+  the refusal must name that boundary, and the model must not convert a build refusal into a setting.
+- **A cap without a derivation invites self-capping.** The type-aware KC budget is derived from
+  `type`; 27 concept + 5 procedure = 64, and 121 is not corrected down. Do not add a magic `64`.
+- **Practice is not a worse concept deck.** It runs the base structural layer only, supports
+  recognition/MCQ or production, and is reviewed through triage signals. Do not route practice
+  through concept card-writing/fact-index/KC-cap gates.
+- **Discrete definitions belong to the definition family.** Do not force a definition into a
+  concept card to dodge a budget; the type table owns the budget.
+- **Inference beats a question battery.** Default scope/depth/profile from the prompt; ask zero
+  questions when the deck name, sources, or stated goal choose, and at most one when two materially
+  different decks remain. Never ask range, depth, profile, and past decks as separate prompts.
+- **Deck files are inputs, not noise.** A referenced `.apkg`/live deck is normalized to a path and
+  deck name, then merged (`--merge-existing`), revised, or ignored only when the
+  caller asks. Never unzip it, and never silently drop it because it is not a PDF.
+- **A type budget is a ceiling, not a target.** The pipeline rejects a type change with an unchanged
+  claim and surfaces an all-budget-2/2-cards-per-KC map for review. A model that sets every KC to
+  `concept` still has to justify every extra card; the shape report makes that visible.
+- **Warnings have categories.** A report that calls every static warning an evidence-quote warning
+  hides answer-bearing tag leaks. Read `gates.json`, name the mix, and fix or justify each kind.
+- **A SPLIT is not a REANGLE.** A narrowed card can be the right correction, but if the reviewer
+  asked for a split, name the card that owns the dropped decision or add the card; do not silently
+  re-angle to protect a budget.
+- **Parallel review is safe only for a stable snapshot.** Human and adversarial passes may overlap,
+  but a human scope/KC/priority/card-set change invalidates the adversarial pass. Compare the
+  review-packet hash and rerun on the final deck; formatting-only changes do not need one.
+- **MCQ options are not prose.** One option per line; two options in one line is a structural
+  error. The renderer inserts the breaks; do not author literal `<br>`.
+- **Math should be readable at a glance.** A math-only line is a display equation; complex inline
+  fractions/limits/integrals warn. Use display blocks, `aligned` for multiple lines, and define
+  subscripts with `\text{}`.
+- **Malformed JSONL is a line-number bug, not a Python patching job.** Report the exact line and
+  rewrite the whole card file; never strip commas with ad-hoc Python/sed.
+
 ### Cold-start failure modes
 
 A fresh agent given only `SKILL.md` still tends to:
@@ -196,9 +238,10 @@ Observed on the PH2023 v1.5.4 run; use these as audit patterns, not new gates.
 - **A large action space is the failure mode.** The 1.5.3 run used 161 tool calls, 29.7M cache, and
   312k peak context for 53 cards. The cause was not the model; it was the 16-stage table, five
   authoring paths, diagnosis commands, and the per-card ledger all looking legitimate.
-- **A compact KC map is not a ledger.** `kcs.md` is a concept-level value/coverage model. Single-card
-  KCs are allowed when the card is a complete high-value decision; `why` is the value case. A
-  1:1 map warns; duplicate claims are errors. Do not force filler cards to satisfy a count.
+- **A compact KC map is not a ledger.** `kcs.md` is a concept-level value/coverage model. Concept
+  `type` is required; budget-2 families error on a single card, budget-1 families may stay single;
+  fact-index maps error. Practice maps are structural and uncapped. Duplicate claims are errors;
+  do not force filler.
 - **One gate surface.** `pipeline.py --gates-only` prints exact errors with fixes and writes
   `gates.json`; a second validator call is a regression.
 - **No magic numbers.** The model writes its budget from scope in `intake.md`; runtime rules are
@@ -215,8 +258,8 @@ Observed on the PH2023 v1.5.4 run; use these as audit patterns, not new gates.
   attached, after card text exists. No mode, no fixed count; card need is the budget.
 - **A source read while extraction is running is a partial read.** Use one synchronous extraction
   call and wait.
-- **A one-card KC is not automatically a card label.** It is allowed when the `why` is specific and
-  the card is a complete decision; single-card `concept`/`mechanism` KCs are flagged for review.
+- **A one-card KC is not automatically a card label.** Budget-1 families are allowed when `why` is
+  specific; budget-2 singles are errors, not review flags.
 
 ## Architecture history
 

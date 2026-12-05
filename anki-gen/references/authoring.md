@@ -5,15 +5,18 @@ One authoring format: `$WORK/cards.jsonl`. One line per card. No deck script, no
 new runs write `cards.jsonl`.
 
 Write the whole file in one pass per topic during initial authoring. After review, write the
-complete file once; do not edit one card or one topic batch at a time. Never shuttle the source
-through a shell `read → replace → write` loop: it is a near-miss matcher, it silently corrupts
-cards, and it re-sends the whole file at every step.
+complete file once; do not edit one card or one topic batch at a time. Use the `write` tool; do
+not assemble the file with Python, `cat`, or part files. Never shuttle the source through a shell
+`read → replace → write` loop: it is a near-miss matcher, it silently corrupts cards, and it
+re-sends the whole file at every step.
 
 ## Order
 
-1. `intake.md` § Scope: what to card/not card, `Ceiling: N`, parked list with reasons.
-2. `kcs.md`: compact KC table. A KC is a concept, not a card; single-card KCs are allowed when
-   `why` makes the value case. A too-granular map warns; duplicate claims are errors; no filler.
+1. `intake.md` § Scope: what to card/not card, `Ceiling` (cards for concept; examples/decisions
+   for practice), and parked list with reasons.
+2. `kcs.md`: compact KC table. `type` is required for concept. A budget-2 family with one card is
+   an error; a fact index is an error; a deck over the type-aware budget is an error; duplicate
+   claims are errors; no filler. Practice uses the structural map with no KC cap.
 3. `cards.jsonl` topic by topic in source order. `kc` is required; `stratum` is optional. A topic
    is a small batch, not a quota.
 
@@ -38,7 +41,7 @@ Optional: `objects`, `cloze`, `tier_zero`, `media`, `source_url`, `stratum`, `re
   backticks.
 - `topic` is the chapter heading. `objects` is 0–2 lowercase cross-topic buckets; `[]` is normal.
   Tags are front-visible: never put the answer, method, or theorem in either.
-- `kc` must exist in `kcs.md`; `stratum` is optional; KC `type` is the preferred family.
+- `kc` must exist in `kcs.md`; `stratum` is optional; KC `type` is required for concept decks.
 - `hash` is identity (`md5(front|back)`); leave empty. `rev_id` is dossier-sync only; copy it or
   omit it.
 - `media` entries are `{file, side, caption, source}` relative to the media root; one image by
@@ -55,7 +58,27 @@ formula; L3 boundary/failure/edge case; Procedure A/B = one decision per card, s
 
 `cards.jsonl` is JSON, not Python. Double every LaTeX backslash (`\\frac`, `\\text`). A
 single `\frac` can become a formfeed and corrupt the card. The validator catches control
-characters; fix them, do not disable the check.
+characters; fix them, do not disable the check. One complete JSON object per line, no trailing
+comma: the loader reports the exact line and column if a line is malformed.
+
+## Multiple choice (practice)
+
+When the caller asks for MCQ or recognition practice, put the stem first, then **one option per
+line**:
+
+```text
+Which equation should you use?
+
+(A) $F=PA$
+(B) $F=ma$
+(C) $P=P_{0}+\rho gh$
+(D) $Q=Av$
+```
+
+A source newline is enough; the renderer inserts the visible break before each option label. Blank
+lines are also fine. Do not put two options on one line (`A. ... B. ...`): the validator treats
+that as a structural error. Keep the correct option no longer or more explanatory than the
+distractors, and put the rationale in the back.
 
 Use the course's vocabulary. Define every symbol with units. Put the answer in the first
 back sentence, then the why. Do not put a computed final value on a front, a cross-card pointer in
@@ -97,17 +120,28 @@ a back, or an answer-leaking term in `topic`/`objects`.
 | thermo.steady_flow | procedure | Apply the steady-flow energy equation. | One-card method decision | thermo.control_volume | "Apply the steady-flow energy equation" | Lec 04 p.12 |
 ```
 
-- A KC is a concept, not a card. Single-card KCs are allowed when `why` names the boundary, error,
-  integration, or anchor that makes the card the complete decision.
-- Single-card `concept`/`mechanism` warns; other types may be singles. A map with more KCs than half
-  the deck warns: it is a card index. Duplicate claims are errors; no filler.
-- Bad: 41 cards, 32 KCs, 25 singles. Good: ~12–16 KCs, each covering several cards, plus a few
-  justified anchors/boundaries. `why: one-card exception` is not a value case.
-- `type` is optional. Every `requires` resolves and the graph is acyclic; the builder orders each
-  topic's queue by prerequisite depth, then interleaves topics. A cross-topic prerequisite is
-  recorded but not guaranteed by the interleaver. Source-dependent KCs need a short quote from the
-  corpus; `derived` exempts.
-- `Ceiling: N` is a soft cap; the gate warns, never cuts. Park the weaker candidate.
+- A KC is a concept, not a card; a card is one retrieval decision. `type` is required for concept
+  and optional for practice. Budget-2 families are concept, mechanism, condition, procedure, and
+  derivation: one card is an error, so add a distinct decision or merge. Budget-1 families (fact,
+  formula, definition, representation, schema, integration, boundary, error, metacognition, anchor)
+  may be single when `why` names the exception.
+- `type` is content, not a budget dial: do not retype a KC after the gates to widen its allowance.
+  The pipeline rejects a type change with an unchanged claim. A map where every KC is budget-2 and
+  every KC has exactly 2 cards is a review signal; confirm the extra cards are distinct decisions.
+- More than half the KCs fact/formula/definition across more than one topic is a fact index and an
+  error; a single-topic L1 fact/definition set is fine. Duplicate claims are errors. Do not add
+  filler to a count.
+- Bad: 41 cards, 32 KCs, 25 singles. Good: ~12–16 KCs, mostly multi-card, plus justified
+  anchors/boundaries. `why: one-card exception` is not a value case.
+- Every `requires` resolves and the graph is acyclic; the builder orders each topic's queue by
+  prerequisite depth, then interleaves topics. A cross-topic prerequisite is recorded but not
+  guaranteed by the interleaver. Source-dependent KCs need a short, contiguous verbatim quote from
+  the corpus; do not join non-adjacent sentences. `derived` exempts.
+- `Ceiling: N` is a cap, not a target. Concept: card budget from KCs/decisions, one core card per
+  KC plus one extra only for a distinct decision; the build refuses a missing/overrun budget and
+  the derived type-aware cap (32 KCs: 27 concept + 5 procedure = 64; never a magic number).
+  Practice: `Ceiling` counts examples/decisions, not cards. `Over-ceiling: <reason>` covers a valid
+  ceiling overrun, never the KC budget. Park the weaker candidate.
 
 ## Media (default by source)
 

@@ -7,13 +7,18 @@ the deck still imported fine, it just looked broken on screen.
   1. control-char corruption   LaTeX written in a non-raw Python string
   2. LaTeX delimiter imbalance braces/\\( )/\\[ ] not closed
   3. rendered-output leaks     stray $, literal **, markdown tables/lists
-  4. forbidden fronts          computation demands and yes/no recognition (see FORBIDDEN below)
+  4. concept fronts            computation demands and yes/no recognition (concept only)
   5. empty / stub cards
-  6. near-duplicate fronts
-  7. glossary signal           symbol card without a definitions section (warning)
+  6. exact duplicate cards
+  7. concept glossary          symbol card without a definitions section (concept warning)
   8. missing provenance        no `source`, or a source with no locator
-  9. KC coverage              missing/unknown kc, unresolved requires, too-granular map
- 10. evidence quote           source-dependent quote missing or not in the extract
+  9. KC map structure          missing/unknown kc, unresolved requires, evidence quote
+ 10. concept KC budget        type required, family budget, fact index, single-card families
+ 11. same-decision surplus    two cards test one decision and give the same answer (concept)
+ 12. cloze answer leak        a deletion's answer also appears in the front (concept)
+
+`check_structure` is the base layer for every deck; `check_cards` adds the
+concept layer. Practice decks call `check_structure` only.
 """
 import argparse
 import json
@@ -24,7 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cardid import load_cards   # noqa: E402
-from render import DERIVED_SOURCES, to_html  # noqa: E402
+from render import DERIVED_SOURCES, MATH_RE, OPTION_MARK, to_html  # noqa: E402
 from schema_types import Card, KC  # noqa: E402
 
 # Scoped to FRONTS. A back legitimately says "set them equal and solve" as a method
@@ -45,6 +50,18 @@ SYM = re.compile(r"\\?[A-Za-z]_\{?[A-Za-z0-9]+\}?|\\[A-Za-z]+")
 
 def _tag_key(value) -> str:
     return str(value).strip().lower().replace(" ", "_").replace("&", "and")
+
+
+def _norm_answer(text: str) -> str:
+    """A comparable answer string: no markdown, math delimiters, or punctuation noise.
+
+    Deliberately not a stemmer or a fuzzy matcher. The surplus gate compares exact
+    normalized answers; paraphrases belong to the ROI/debloat candidate list.
+    """
+    text = str(text or "").replace("**", " ").replace("$", " ")
+    text = re.sub(r"[-_/]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip().casefold()
+    return text.strip(" .,:;!?\"'`()[]{}")
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +129,39 @@ def is_computation_prompt(front: str) -> str | None:
         return "asks for a numeric result"
     return None
 
+
+# Anki closers at the first `}}`; the validator already rejects braces inside a
+# deletion, so a simple non-greedy match is enough here. The optional group is
+# the `::hint` form.
+CLOZE_DELETION = re.compile(r"\{\{c\d+::(.*?)(?:::(.*?))?\}\}", re.S)
+
+
+def _norm_cloze(text: str) -> str:
+    """Strip cloze markup, then normalize the remaining prose."""
+    text = re.sub(r"\{\{c\d+::", " ", str(text or ""))
+    text = text.replace("}}", " ")
+    return _norm_answer(text)
+
+
+def cloze_leaks(front: str) -> list[str]:
+    """Deletion texts that also appear outside their own blank.
+
+    A blank whose answer is already visible tests reading, not recall. Fail open:
+    a front the regex cannot parse yields no findings, never an exception.
+    """
+    text = str(front or "")
+    out = []
+    for match in CLOZE_DELETION.finditer(text):
+        answer = _norm_cloze(match.group(1))
+        if not answer:
+            continue
+        rest = text[:match.start()] + " " + text[match.end():]
+        rest = CLOZE_DELETION.sub(" ", rest)
+        rest = _norm_answer(rest)
+        if answer and re.search(rf"(?<!\w){re.escape(answer)}(?!\w)", rest):
+            out.append(match.group(1).strip())
+    return out
+
 # Symbols whose meaning the exam expects you to be able to state.
 STRUCT_GLOSSARY = re.compile(
     r"\*\*(?:glossary|symbols|legend|notation)\b"
@@ -162,6 +212,33 @@ PROCEDURE_DECISION = re.compile(
     r"first move)\b|\bwhat (?:are the next steps|do you do next|should you do next)\b",
     re.I)
 
+# The same-decision gate compares decisions, not answer strings. A front's first
+# move is a coarse label; two cards must match on all of kc/layer/stratum, this
+# label, and the normalized answer sentence before they are one decision.
+CUE_KINDS = (
+    ("why", re.compile(r"^\s*(?:\*\*)?why\b", re.I)),
+    ("how", re.compile(r"^\s*(?:\*\*)?how\b", re.I)),
+    ("predict", re.compile(
+        r"^\s*(?:\*\*)?(?:predict|which way|what happens|does .+ "
+        r"(?:increase|decrease))\b", re.I)),
+    ("compare", re.compile(
+        r"^\s*(?:\*\*)?(?:which|compare|contrast|difference|different|"
+        r"vs\.?|versus|rank)\b", re.I)),
+    ("condition", re.compile(
+        r"^\s*(?:\*\*)?(?:when|where|under what|in what)\b", re.I)),
+    ("yesno", re.compile(
+        r"^\s*(?:\*\*)?(?:is|are|does|do|can|could|will|would|should|"
+        r"has|have|was|were|did)\b", re.I)),
+    ("what", re.compile(
+        r"^\s*(?:\*\*)?(?:what|define|name|state|identify|give)\b", re.I)),
+)
+
+# A card's answer is what comes before its explanation. Splitting on the known
+# section labels keeps the **Why:**/glossary boilerplate out of the comparison.
+SECTION_LABEL = re.compile(
+    r"\*\*(?:why|glossary|symbols|notation|legend|boundary|trap|use)\s*:\*\*",
+    re.I)
+
 # Card families. `stratum` is the retrieval form; `kc` groups cards by the
 # knowledge component they practice. Keep the set small so triage and review
 # grouping cannot drift into one-off labels.
@@ -169,6 +246,18 @@ STRATA = {
     "concept", "mechanism", "condition", "procedure", "representation",
     "error", "schema", "integration", "boundary", "metacognition",
 }
+
+# A KC gets one core card. These families may add one distinct decision (a
+# boundary, failure, or next step); all other families are one card. Unknown
+# types get the larger allowance rather than blocking a legacy map.
+KC_CARDS = {
+    "concept": 2, "mechanism": 2, "condition": 2, "procedure": 2,
+    "derivation": 2,
+    "fact": 1, "formula": 1, "definition": 1, "representation": 1,
+    "schema": 1, "integration": 1, "boundary": 1, "error": 1,
+    "metacognition": 1, "anchor": 1,
+}
+
 KC_HEADING = re.compile(r"(?mi)^(#{1,2})\s+KCs\b.*$")
 
 
@@ -196,9 +285,10 @@ def parse_kc_map(text: str) -> tuple[dict[str, KC], list[str], bool, bool]:
     """Read the compact `KCs` table from kcs.md (legacy: authoring_ledger.md).
 
     New format: `kc | type | claim | why | requires | evidence_quote | source`.
-    `type` is optional. Legacy 5-column maps without `why`/`evidence_quote` still
-    parse, but get no value or evidence check. The heading may be `# KCs` or
-    `## KCs`; the table ends at the next h1/h2 heading.
+    `type` is optional at parse time; a concept `kcs.md` requires it at the
+    concept gate, while a practice deck may omit it. Legacy 5-column maps without
+    `why`/`evidence_quote` still parse, but get no value or evidence check. The
+    heading may be `# KCs` or `## KCs`; the table ends at the next h1/h2 heading.
     """
     matches = list(KC_HEADING.finditer(text or ""))
     if not matches:
@@ -291,15 +381,46 @@ def requires_depths(kcs: dict[str, dict]) -> tuple[dict[str, int], list[str]]:
     return depths, cycle
 
 
-def kc_findings(cards: list[Card], kc_text: str,
-                source_text: str | None = None,
-                require_map: bool = False) -> list[tuple[str, str]]:
-    """KC value/coverage checks.
+def kc_card_budget(kcs: dict[str, KC]) -> int:
+    """The card budget implied by the KC types.
 
-    Hard errors are structural: missing map, missing/unknown kc, duplicate id,
-    missing claim/why, exact duplicate claim, unresolved requires, ungrounded
-    evidence. A too-granular KC map is a warning; value is judged by the
-    adversarial and human reviews, not by a card count.
+    A KC gets one core card; concept/mechanism/condition/procedure may add one
+    distinct decision (a boundary, failure, or next step). Other families are
+    one card.
+    """
+    return sum(KC_CARDS.get(str(row.get("type") or "").strip().lower(), 2)
+               for row in kcs.values())
+
+
+def kc_shape(cards: list[Card], kcs: dict[str, KC]) -> dict:
+    """A compact view of the map's types and card distribution.
+
+    This is a review signal, never a gate by itself: a uniform 2-cards-per-KC
+    map can be legitimate, but it is also the shape a model reaches when it
+    treats the type budget as a target.
+    """
+    counts = Counter(str(c.get("kc") or "") for c in cards)
+    types = Counter(str(row.get("type") or "").strip().lower()
+                    for row in kcs.values())
+    return {
+        "kcs": len(kcs),
+        "types": dict(sorted(types.items())),
+        "two_card_kcs": sum(1 for kc in kcs if counts.get(kc, 0) == 2),
+        "single_card_kcs": sum(1 for kc in kcs if counts.get(kc, 0) == 1),
+        "all_two": bool(kcs) and all(counts.get(kc, 0) == 2 for kc in kcs),
+        "all_budget_two": bool(kcs) and all(
+            KC_CARDS.get(str(row.get("type") or "").strip().lower(), 2) > 1
+            for row in kcs.values()),
+    }
+
+
+def kc_structural_findings(cards: list[Card], kc_text: str,
+                           source_text: str | None = None,
+                           require_map: bool = False) -> list[tuple[str, str]]:
+    """KC map structure: identity, fields, prerequisites, and evidence grounding.
+
+    These checks run for every deck, including practice decks. KC value,
+    granularity, and family budgets belong to `kc_concept_findings`.
     """
     kcs, duplicates, has_evidence, has_why = parse_kc_map(kc_text or "")
     if not kcs:
@@ -316,7 +437,6 @@ def kc_findings(cards: list[Card], kc_text: str,
                            "`derived` for self-contained KCs"))
     for kc_id in duplicates:
         out.append(("err", f"duplicate KC id {kc_id!r} in the KC map"))
-    counts: dict[str, int] = {}
     for i, card in enumerate(cards, 1):
         kc_id = str(card.get("kc") or "").strip()
         label = f"card {i}: {str(card.get('front', ''))[:52]!r}"
@@ -324,35 +444,17 @@ def kc_findings(cards: list[Card], kc_text: str,
             out.append(("err", f"{label} -- missing 'kc'; every card names a KC"))
         elif kc_id not in kcs:
             out.append(("err", f"{label} -- kc {kc_id!r} is not in the KC map (kcs.md)"))
-        else:
-            counts[kc_id] = counts.get(kc_id, 0) + 1
         stratum = str(card.get("stratum") or "").strip()
         if stratum and stratum not in STRATA:
             out.append(("warn", f"{label} -- unknown stratum {stratum!r}; use one of "
                                f"{', '.join(sorted(STRATA))}, or omit it and use the KC type"))
 
-    weak_singles = sum(
-        1 for kc_id, row in kcs.items()
-        if counts.get(kc_id, 0) == 1 and row["type"] in {"concept", "mechanism"})
-    if len(cards) > 1 and len(kcs) * 2 > len(cards) and weak_singles:
-        out.append(("warn", f"KC map has {len(kcs)} KCs for {len(cards)} cards and "
-                           f"{weak_singles} single-card concept(s); it reads as a card "
-                           "index. Group cards under shared concepts; keep singles only "
-                           "for anchors, boundaries, errors, or integrations."))
-
     for kc_id, row in kcs.items():
-        count = counts.get(kc_id, 0)
         if not row["claim"]:
             out.append(("err", f"KC {kc_id!r} -- missing 'claim'"))
         if has_why and row["why"].strip().lower() in {"", "-", "—", "none", "n/a", "na"}:
             out.append(("err", f"KC {kc_id!r} -- missing 'why'; state why this KC is "
                                "worth remembering"))
-        if count == 0:
-            out.append(("warn", f"KC {kc_id!r} has no cards; coverage gap"))
-        elif count == 1 and row["type"] in {"concept", "mechanism"}:
-            out.append(("warn", f"KC {kc_id!r} is a single-card {row['type']}; "
-                               "confirm the `why` is a complete value case. "
-                               "No filler card is required."))
         for req in row["requires"]:
             if req != "external" and req not in kcs:
                 out.append(("err", f"KC {kc_id!r} requires unknown KC {req!r}"))
@@ -361,17 +463,6 @@ def kc_findings(cards: list[Card], kc_text: str,
     if cycle:
         out.append(("warn", f"KC requires cycle: {' -> '.join(cycle)}; "
                            "prerequisite ordering falls back to source order"))
-
-    seen_claims: dict[str, str] = {}
-    for kc_id, row in kcs.items():
-        key = _norm_text(row["claim"])
-        if not key:
-            continue
-        if key in seen_claims:
-            out.append(("err", f"KCs {seen_claims[key]!r} and {kc_id!r} have the exact "
-                               "same claim; they are one KC, not two"))
-        else:
-            seen_claims[key] = kc_id
 
     if source_text and has_evidence:
         corpus = _norm_text(source_text)
@@ -393,16 +484,72 @@ def kc_findings(cards: list[Card], kc_text: str,
     return out
 
 
-def findings(cards: list[Card]):
-    """Every check below, as (card_index, severity, message) records.
+def kc_concept_findings(cards: list[Card], kc_text: str,
+                        require_type: bool = False) -> list[tuple[str, str]]:
+    """KC family, granularity, budget, and coverage checks; concept decks only."""
+    kcs, _, _, _ = parse_kc_map(kc_text or "")
+    if not kcs:
+        return []
+    out: list[tuple[str, str]] = []
+    counts = Counter(str(c.get("kc") or "") for c in cards)
+    shape = kc_shape(cards, kcs)
+    if (len(kcs) >= 8 and shape["all_two"] and shape["all_budget_two"]
+            and len(cards) == 2 * len(kcs)):
+        out.append(("warn", f"KC shape: all {len(kcs)} KCs are budget-2 and each "
+                           "has exactly 2 cards. The type budget is a ceiling, not "
+                           "a target; confirm every extra card tests a distinct "
+                           "decision and check for padding/type inflation."))
+
+    for kc_id, row in kcs.items():
+        typ = str(row.get("type") or "").strip().lower()
+        if require_type and not typ:
+            out.append(("err", f"KC {kc_id!r} -- missing 'type'; use a KC family "
+                               "(concept, mechanism, condition, procedure, boundary, ...)"))
+        if counts.get(kc_id, 0) == 0:
+            out.append(("warn", f"KC {kc_id!r} has no cards; coverage gap"))
+        if counts.get(kc_id, 0) == 1 and KC_CARDS.get(typ, 0) > 1:
+            out.append(("err", f"KC {kc_id!r} is a single-card {typ}; add a distinct "
+                               "decision or merge it. Do not add filler."))
+
+    fact_kcs = {kc_id for kc_id, row in kcs.items()
+                if str(row.get("type") or "").strip().lower()
+                in {"fact", "formula", "definition"}}
+    if fact_kcs:
+        fact_topics = {str(c.get("topic") or "")
+                       for c in cards if str(c.get("kc") or "") in fact_kcs}
+        if len(fact_kcs) * 2 > len(kcs) and len(fact_topics) > 1:
+            out.append(("err", f"{len(fact_kcs)} of {len(kcs)} KCs are "
+                               "fact/definition KCs across multiple topics; this is a "
+                               "fact index. Merge them into concept/mechanism KCs; "
+                               "do not add filler."))
+
+    budget = kc_card_budget(kcs)
+    if len(cards) > budget:
+        out.append(("err", f"{len(cards)} cards for {len(kcs)} KCs; the type-aware "
+                           f"budget is {budget}. Park/merge cards, or split the KC map."))
+
+    seen_claims: dict[str, str] = {}
+    for kc_id, row in kcs.items():
+        key = _norm_text(row["claim"])
+        if not key:
+            continue
+        if key in seen_claims:
+            out.append(("err", f"KCs {seen_claims[key]!r} and {kc_id!r} have the exact "
+                               "same claim; they are one KC, not two"))
+        else:
+            seen_claims[key] = kc_id
+    return out
+
+
+def structural_findings(cards: list[Card]):
+    """Base checks: schema, provenance, rendering, media, and cloze syntax.
 
     1-based `card_index` matches the numbering used everywhere else in the skill
     (roi_report, the review page, `--show N`). Deck-level lines carry index 0.
 
-    Exists so `triage.py` can select the cards worth a human's time from the SAME
-    checks this script runs, rather than growing a second, drifting copy of them.
-    check_cards() is a thin formatter over this and remains the public CLI output;
-    the messages are byte-identical to what it printed before.
+    These checks run for every deck, including practice decks. Card-writing and
+    KC-value checks live in `concept_findings`; triage composes the layers it
+    needs for the current profile.
     """
     out: list[tuple[int, str, str]] = []
     back_verb_cards = []      # see B4 below: counted, not warned per-card
@@ -521,9 +668,12 @@ def findings(cards: list[Card]):
         front, back = str(c.get("front", "")), str(c.get("back", ""))
         layer = c.get("layer", "")
 
-        if YES_NO_FRONT.search(front):
-            add(i, "warn", f"{label} -- yes/no front tests recognition; ask for the "
-                          "reason, mechanism, or decision")
+        for line in front.splitlines():
+            visible = CODE_SPAN.sub(" ", line)
+            if len(OPTION_MARK.findall(visible)) > 1:
+                add(i, "err", f"{label} -- multiple-choice options share a line; "
+                              "put each option on its own line (A. ... B. ...)")
+                break
 
         # 1. escape corruption
         for f, t in (("front", front), ("back", back)):
@@ -573,30 +723,12 @@ def findings(cards: list[Card]):
         if re.match(r"^\s*[-*]\s", front):
             add(i, "warn", f"{label} -- front starts with a markdown bullet")
 
-        # 4. computation demands -- explicit verbs and implicit prompts alike
-        why = is_computation_prompt(front)
-        procedure_decision = layer == "Procedure" and bool(PROCEDURE_DECISION.search(front))
-        if why and layer != "L3" and not procedure_decision:
-            add(i, "err", f"{label} -- computation prompt in front ({why}); a front "
-                          "must be answerable from memory, not by working it out")
         # B4: a computation verb in a BACK is fine by the skill's own scoping rule --
         # a back may legitimately say "set them equal and solve". Emitting one warning
         # per card produced 10 identical lines on a real deck and buried the warnings
         # that mattered. Counted and reported once, in `info`.
         if FORBIDDEN_FRONT.search(back):
             back_verb_cards.append(i)
-
-        # 6. Comparison/ranking fronts must embed decision data.
-        # If a front asks "which... lowest/highest/most/least/rank among ..."
-        # it must embed the decision data (table with |, digits, or $math$).
-        # Warn instead of error: some legitimate comparison fronts are pure recall
-        # (e.g., "which of the four Hume-Rothery criteria fails?").
-        f = c.get('front', '')
-        if CMP.search(f) and not re.search(r'[|\d$]', f):
-            add(i, "warn",
-                f"{label} -- comparison front lacks embedded data (no table |, "
-                "no digits, no $math$). Front must carry the decision data so the "
-                "answer is readable without external lookup.")
 
         # 5. stubs
         if len(front.strip()) < 15:
@@ -606,16 +738,6 @@ def findings(cards: list[Card]):
         if layer not in {"L1", "L2", "L3", "Procedure"}:
             add(i, "err", f"{label} -- bad layer {layer!r}")
 
-        # D4: the Procedure layer's whole contract is that the front STATES its
-        # demand -- "Which method applies here?" or "What are the next steps?" --
-        # because a front showing a problem plus a halfway state is otherwise
-        # ambiguous about whether to finish it, name the next step, or name the
-        # method. Nothing checked that, so such a card passed every gate and was
-        # unanswerable in review.
-        if layer == "Procedure" and "?" not in front:
-            add(i, "warn",
-                f"{label} -- Procedure front asks no question; state the demand "
-                "explicitly (which method / what are the next steps)")
         # Cloze is a deliberate choice here: the deck carries a real cloze note
         # type, so deletions render as independent cards. What IS worth flagging is
         # a card marked cloze with no deletion, or unmarked cloze syntax.
@@ -626,51 +748,9 @@ def findings(cards: list[Card]):
         if has_deletion and not is_cloze_flag:
             add(i, "err", f"{label} -- front contains cloze syntax but card is not "
                           "flagged cloze; it would render literally as a Basic note")
-        if is_cloze_flag and ("\n" in front or "|" in front):
-            blanks = list(re.finditer(r"\{\{c\d+::", front))
-            if len(blanks) >= 2:
-                for blank in blanks:
-                    before = front[max(0, blank.start() - 50):blank.start()]
-                    if not re.search(r"[:=]\s*$", before):
-                        add(i, "warn",
-                            f"{label} -- multi-blank cloze needs a label before "
-                            "each blank (e.g. 'Tolerance:', 'Power:', 'Typical use:')")
-                        break
-
-        # F2: a cloze front should have ONE retrieval target -- the blank. A second
-        # question means every sibling card grades two things at once ("... {{c1::x}}
-        # ... What is the rule behind all four?"), a bundling failure created inside
-        # what looked like a clean enumeration.
-        #
-        # Paragraph-scoped on purpose. A question in the SAME paragraph as a deletion
-        # is usually that blank's own prompt ("**Which symbol?** ... {{c1::[uvw]}}"),
-        # which the tier-zero rule requires -- flagging those was a false positive on a real deck.
-        # Only a question in a paragraph with NO deletion is a second target.
-        if is_cloze_flag:
-            for para in re.split(r"\n\s*\n", front):
-                if "?" in para and not re.search(r"\{\{c\d+::", para):
-                    add(i, "warn",
-                        f"{label} -- cloze front asks a question away from the blanks "
-                        f"({para.strip()[:40]!r}); does this front test two things? If "
-                        "so, give the second question its own card.")
-                    break
-
-        # 7. glossary presence on symbol-bearing cards. Warning, not a gate: a
-        # formula full of variables is not self-contained without definitions.
-        # Simple math variables count too; a formula-only back is not a glossary.
-        math_text = " ".join(MATH_SPAN.findall(front + "\n" + back))
-        math_text = re.sub(r"\\(?:text|mathrm)\{[^}]*\}", " ", math_text)
-        math_text = re.sub(r"\\[A-Za-z]+", " ", math_text)
-        math_vars = set(re.findall(r"[A-Za-zρ]", math_text))
-        has_sym = bool(set(SYM.findall(front) + SYM.findall(back)) | math_vars)
-        if has_sym and layer in {"L1", "L2"} and not STRUCT_GLOSSARY.search(back):
-            add(i, "warn",
-                f"{label} -- card uses symbols but has no glossary/definition line; "
-                "add a **Symbols:** line (symbol = meaning, unit)")
-
-        # 9. unterminated cloze deletion. Anki closes at the first '}}'; a card
-        # with no close at all renders the remainder as literal text. Braces
-        # inside a deletion are rejected by build_native.check_cloze_braces.
+        # 9. cloze deletion boundaries. Anki closes at the first '}}'; a card
+        # with no close renders the remainder as literal text, and a brace
+        # inside the deletion closes the blank early.
         if is_cloze_flag:
             for m in re.finditer(r"\{\{c(\d+)::", front):
                 j, depth = m.end(), 2
@@ -685,6 +765,13 @@ def findings(cards: list[Card]):
                         f"{label} -- cloze deletion c{m.group(1)} never closes; "
                         "the rest of the card would render literally")
                     break
+                body = front[m.end():j - 2]
+                if "{" in body or "}" in body:
+                    add(i, "err",
+                        f"{label} -- cloze deletion c{m.group(1)} contains a "
+                        "brace; Anki closes at the first '}}'. Put formula braces "
+                        "outside the deletion or blank plain text.")
+                    break
 
         # 10. literal markdown images. extract_slides writes ![..](..) into its
         # markdown; copying that into a card ships unrendered text because Anki
@@ -696,20 +783,118 @@ def findings(cards: list[Card]):
                     f"{label} -- literal markdown image in {f}; use the card's "
                     "media field (file/side/caption/source), not ![..](..)")
 
-        # 11. cross-card pointers. Each card is reviewed alone, in random order;
-        # a pointer to a sibling resolves to nothing where it is needed.
+    layers = Counter(c.get("layer") for c in cards)
+    add(0, "info", f"{len(cards)} cards | layers {dict(layers)}")
+
+    # Object tags are only worth having if they repeat -- a tag on one card names
+    # nothing you can search for. One-per-deck is the signal to re-pick them.
+    objs = Counter(str(o).strip().lower()
+                   for c in cards
+                   for o in (c.get("objects") or [])
+                   if str(o).strip())
+    if objs:
+        singletons = sorted(o for o, k in objs.items() if k == 1)
+        add(0, "info", f"{len(objs)} object tags | "
+                       f"most common: {', '.join(f'{o}({k})' for o, k in objs.most_common(6))}")
+        if len(objs) >= 3 and len(singletons) > len(objs) / 2:
+            add(0, "warn", f"{len(singletons)} of {len(objs)} object tags appear on a "
+                           f"single card ({', '.join(singletons[:6])}); the build will "
+                           "drop these tags — re-pick or remove them")
+    if back_verb_cards:
+        add(0, "info", f"{len(back_verb_cards)} card(s) use an instructional verb in the "
+                       "back (expected -- a back may describe method)")
+    return out
+
+
+def concept_findings(cards: list[Card]):
+    """Card-writing and KC-value checks; concept decks only.
+
+    Practice decks deliberately skip this layer. The checks here assume the card
+    is meant to train durable recall; the practice path is review-driven instead.
+    """
+    out: list[tuple[int, str, str]] = []
+
+    def add(i, sev, msg):
+        out.append((i, sev, msg))
+
+    for i, c in enumerate(cards, 1):
+        label = f"card {i}: {str(c.get('front', ''))[:52]!r}"
+        front, back = str(c.get("front", "")), str(c.get("back", ""))
+        layer = c.get("layer", "")
+
+        if YES_NO_FRONT.search(front):
+            add(i, "warn", f"{label} -- yes/no front tests recognition; ask for the "
+                          "reason, mechanism, or decision")
+
+        # 4. computation demands -- explicit verbs and implicit prompts alike
+        why = is_computation_prompt(front)
+        procedure_decision = layer == "Procedure" and bool(PROCEDURE_DECISION.search(front))
+        if why and layer != "L3" and not procedure_decision:
+            add(i, "err", f"{label} -- computation prompt in front ({why}); a front "
+                          "must be answerable from memory, not by working it out")
+
+        # 6. Comparison/ranking fronts must embed decision data.
+        f = c.get('front', '')
+        if CMP.search(f) and not re.search(r'[|\d$]', f):
+            add(i, "warn",
+                f"{label} -- comparison front lacks embedded data (no table |, "
+                "no digits, no $math$). Front must carry the decision data so the "
+                "answer is readable without external lookup.")
+
+        # D4: Procedure fronts must state their demand.
+        if layer == "Procedure" and "?" not in front:
+            add(i, "warn",
+                f"{label} -- Procedure front asks no question; state the demand "
+                "explicitly (which method / what are the next steps)")
+
+        is_cloze_flag = bool(c.get("cloze"))
+        if is_cloze_flag and ("\n" in front or "|" in front):
+            blanks = list(re.finditer(r"\{\{c\d+::", front))
+            if len(blanks) >= 2:
+                for blank in blanks:
+                    before = front[max(0, blank.start() - 50):blank.start()]
+                    if not re.search(r"[:=]\s*$", before):
+                        add(i, "warn",
+                            f"{label} -- multi-blank cloze needs a label before "
+                            "each blank (e.g. 'Tolerance:', 'Power:', 'Typical use:')")
+                        break
+
+        # F2: a cloze front should have ONE retrieval target -- the blank.
+        if is_cloze_flag:
+            for para in re.split(r"\n\s*\n", front):
+                if "?" in para and not re.search(r"\{\{c\d+::", para):
+                    add(i, "warn",
+                        f"{label} -- cloze front asks a question away from the blanks "
+                        f"({para.strip()[:40]!r}); does this front test two things? If "
+                        "so, give the second question its own card.")
+                    break
+
+        # 7. glossary presence on symbol-bearing cards.
+        math_text = " ".join(MATH_SPAN.findall(front + "\n" + back))
+        math_text = re.sub(r"\\(?:text|mathrm)\{[^}]*\}", " ", math_text)
+        math_text = re.sub(r"\\[A-Za-z]+", " ", math_text)
+        math_vars = set(re.findall(r"[A-Za-zρ]", math_text))
+        has_sym = bool(set(SYM.findall(front) + SYM.findall(back)) | math_vars)
+        if has_sym and layer in {"L1", "L2"} and not STRUCT_GLOSSARY.search(back):
+            add(i, "warn",
+                f"{label} -- card uses symbols but has no glossary/definition line; "
+                "add a **Symbols:** line (symbol = meaning, unit)")
+
+        if is_cloze_flag:
+            for leak in cloze_leaks(front):
+                add(i, "err", f"{label} -- cloze blank repeats its answer "
+                              f"({leak!r}) elsewhere in the front; remove the "
+                              "duplicate text or change the deletion")
+
+        # 11. cross-card pointers. Each card is reviewed alone.
         if POINTER.search(CODE_SPAN.sub("", back)):
             add(i, "err",
                 f"{label} -- back points at another card; write the information "
                 "in this card instead (no cross-card pointers)")
 
-    layers = Counter(c.get("layer") for c in cards)
     topics = Counter(c.get("topic") for c in cards)
-    add(0, "info", f"{len(cards)} cards | layers {dict(layers)}")
 
     # A formula-bearing topic needs one concept card before its formulas.
-    # Warning only, and only from three formula cards up: a two-card topic is often
-    # intentional, and the model must not add a card just to silence a checker.
     formula_topics = Counter(
         str(c.get("topic") or "")
         for c in cards
@@ -737,30 +922,10 @@ def findings(cards: list[Card]):
                 add(0, "warn", f"topic {topic!r} has {count} cards; 4–15 is the "
                                "healthy range — check for restatement before adding "
                                "more (warning only, never an automatic cut)")
-    # tier-zero may be flagged as a field, or (older cards) by front text
     tz = sum(1 for c in cards
              if c.get("tier_zero") or TIER_ZERO.search(str(c.get("front", ""))))
     add(0, "info", f"{len(topics)} topics | tier-zero cards: {tz}")
-    # Object tags are only worth having if they repeat -- a tag on one card names
-    # nothing you can search for. One-per-deck is the signal to re-pick them.
-    objs = Counter(str(o).strip().lower()
-                   for c in cards
-                   for o in (c.get("objects") or [])
-                   if str(o).strip())
-    if objs:
-        singletons = sorted(o for o, k in objs.items() if k == 1)
-        add(0, "info", f"{len(objs)} object tags | "
-                       f"most common: {', '.join(f'{o}({k})' for o, k in objs.most_common(6))}")
-        if len(objs) >= 3 and len(singletons) > len(objs) / 2:
-            add(0, "warn", f"{len(singletons)} of {len(objs)} object tags appear on a "
-                           f"single card ({', '.join(singletons[:6])}); the build will "
-                           "drop these tags — re-pick or remove them")
-    if back_verb_cards:
-        add(0, "info", f"{len(back_verb_cards)} card(s) use an instructional verb in the "
-                       "back (expected -- a back may describe method)")
     return out
-
-
 
 
 def _norm_card(c: dict) -> tuple[str, str]:
@@ -892,6 +1057,31 @@ def math_format_findings(cards: list[Card]):
                 if GENERIC_FRONT.fullmatch(plain):
                     out.append((i, "warn", "front is only a generic fragment; ask a "
                                           "concrete question"))
+            code_ranges = [(m.start(), m.end()) for m in CODE_SPAN.finditer(text)]
+            complex_inline = re.compile(
+                r"\\(?:d?frac|tfrac|over|div|int|sum|lim|begin|left|right|sqrt)\b")
+            for m in MATH_RE.finditer(text):
+                if m.group(1) is not None:          # display math, not inline
+                    continue
+                if any(a <= m.start() < b for a, b in code_ranges):
+                    continue
+                body = m.group(2) or ""
+                if not complex_inline.search(body) and len(body) <= 90:
+                    continue
+                line_start = text.rfind("\n", 0, m.start()) + 1
+                line_end = text.find("\n", m.end())
+                if line_end == -1:
+                    line_end = len(text)
+                line = text[line_start:line_end]
+                if re.fullmatch(r"\s*(?:\$[^$]+\$\s*)+", line):
+                    continue                    # auto-promoted by the renderer
+                out.append((i, "warn",
+                            f"{field} has complex inline math; put the equation "
+                            "on its own `$$...$$` line (display), use aligned "
+                            "for multiple lines, or simplify (fractions/division "
+                            "are hard to read inline)"))
+                break
+
             clean = MATH_SPAN.sub(" ", text)
             clean = CODE_SPAN.sub(" ", clean)
             clean = HTML_CODE.sub(" ", clean)
@@ -932,26 +1122,109 @@ def similar_answer_pairs(cards: list[Card]) -> list[tuple[int, int, float]]:
     return out
 
 
-def check_cards(cards: list[Card], ledger_text: str | None = None,
-                source_text: str | None = None, require_kc_map: bool = False):
-    """The CLI's (errors, warnings, info) view.
+def cue_kind(front: str) -> str:
+    """The first move a front makes: why, how, compare, condition, predict,
+    yesno, what, or other.
 
-    Exact normalized duplicates are errors. Soft answer-overlap similarity lives
-    in `roi_report.py`: it is a debloat candidate, not a gate.
-
-    `ledger_text` is the kcs.md table (legacy: authoring_ledger.md) and enables the KC
-    map checks; `source_text` enables evidence-quote grounding. Both are optional so standalone callers and legacy decks keep
-    working.
+    Coarse on purpose. The same-decision gate only fires when two cards also
+    share kc + layer + stratum and an identical answer sentence, so a wrong label
+    can cost a missed duplicate but cannot merge two different decisions.
     """
-    fs = findings(cards)
-    errs = [m for _, s, m in fs if s == "err"]
+    text = str(front or "").lstrip()
+    for name, pattern in CUE_KINDS:
+        if pattern.match(text):
+            return name
+    return "other"
+
+
+def answer_key(back: str) -> str:
+    """The answer block: text before the first **Why:**/**Glossary:** section.
+
+    Answer-first is hard rule 7; the explanation after the label is not part of
+    the retrieval target. Empty when the back starts with an explanation label;
+    that is a review defect, not a surplus-gate problem.
+    """
+    text = SECTION_LABEL.split(str(back or ""), maxsplit=1)[0]
+    return _norm_answer(text)
+
+
+def decision_signature(card: Card) -> tuple[str, str, str, str] | None:
+    """The identity of the retrieval decision, or None when it cannot be known.
+
+    Missing kc/layer means a legacy or draft card; the gate stays silent rather
+    than inventing a decision.
+    """
+    kc = str(card.get("kc") or "").strip()
+    layer = str(card.get("layer") or "").strip()
+    if not kc or not layer:
+        return None
+    return (kc, layer, str(card.get("stratum") or "").strip(),
+            cue_kind(str(card.get("front") or "")))
+
+
+def same_decision_pairs(cards: list[Card]) -> list[tuple[int, int]]:
+    """1-based pairs that test one decision and give the same answer.
+
+    This is the surplus check. It is deterministic: same kc + layer + stratum +
+    cue kind + normalized answer block (the text before the **Why:**/**Glossary:**
+    section). Contrast pairs and cloze siblings are exempt; paraphrases stay in
+    the ROI/debloat candidate list.
+    """
+    groups: dict[tuple, list[int]] = {}
+    for i, card in enumerate(cards, 1):
+        if card.get("cloze") or CONTRAST_FRONT.search(str(card.get("front") or "")):
+            continue
+        sig = decision_signature(card)
+        if sig is None:
+            continue
+        key = answer_key(str(card.get("back") or ""))
+        if not key:
+            continue
+        groups.setdefault((sig, key), []).append(i)
+    return [(ids[0], other) for ids in groups.values() for other in ids[1:]]
+
+
+def _split_records(records: list[tuple[int, str, str]]):
+    errs = [m for _, s, m in records if s == "err"]
     seen: set[str] = set()
-    warns = [m for _, s, m in fs if s == "warn" and not (m in seen or seen.add(m))]
-    info = [m for _, s, m in fs if s == "info"]
+    warns = [m for _, s, m in records if s == "warn" and not (m in seen or seen.add(m))]
+    info = [m for _, s, m in records if s == "info"]
+    return errs, warns, info
+
+
+def review_findings(cards: list[Card], practice: bool = False):
+    """Per-card records for the review planner; same layers as the gates.
+
+    Practice decks use the base layer only. Deck-level KC/evidence messages carry
+    index 0 and are excluded by the planner's card selection.
+    """
+    records = structural_findings(cards) + math_format_findings(cards)
+    if practice:
+        return records
+    records += concept_findings(cards) + tag_leak_findings(cards)
+    for i, j in exact_duplicate_pairs(cards):
+        for a, b in ((i, j), (j, i)):
+            records.append((a, "err", f"card {a}: exact duplicate of card {b}"))
+    for i, j in same_decision_pairs(cards):
+        for a, b in ((i, j), (j, i)):
+            records.append((a, "err", f"card {a}: same decision as card {b}"))
+    return records
+
+
+def check_structure(cards: list[Card], ledger_text: str | None = None,
+                    source_text: str | None = None,
+                    require_kc_map: bool = False):
+    """Base (errors, warnings, info) view: every deck, including practice.
+
+    `ledger_text` is the kcs.md table (legacy: authoring_ledger.md) and enables the
+    structural KC map checks; `source_text` enables evidence-quote grounding.
+    Concept card-writing/KC-value checks live in `concept_checks`.
+    """
+    errs, warns, info = _split_records(structural_findings(cards))
 
     kcs, _, _, _ = parse_kc_map(ledger_text or "")
-    extra = kc_findings(cards, ledger_text or "", source_text=source_text,
-                        require_map=require_kc_map)
+    extra = kc_structural_findings(cards, ledger_text or "", source_text=source_text,
+                                   require_map=require_kc_map)
     for sev, msg in extra:
         if sev == "err":
             errs.append(msg)
@@ -964,32 +1237,87 @@ def check_cards(cards: list[Card], ledger_text: str | None = None,
                     f"{sum(1 for c in cards if c.get('kc'))}/{len(cards)} "
                     "card(s) linked")
 
-    for i, j in exact_duplicate_pairs(cards):
-        errs.append(f"cards {i} and {j} are exact duplicates "
-                    "(same normalized front and back)")
-
     math_findings = math_format_findings(cards)
     errs.extend(f"card {i}: {msg}" for i, sev, msg in math_findings
                 if sev == "err")
     warns.extend(f"card {i}: {msg}" for i, sev, msg in math_findings
                  if sev == "warn")
+    return errs, warns, info
+
+
+def concept_checks(cards: list[Card], ledger_text: str | None = None,
+                   require_kc_map: bool = False):
+    """Additive concept layer: card-writing, KC value, duplicates, tags."""
+    errs, warns, _ = _split_records(concept_findings(cards))
+
+    extra = kc_concept_findings(cards, ledger_text or "",
+                                require_type=require_kc_map)
+    for sev, msg in extra:
+        if sev == "err":
+            errs.append(msg)
+        elif sev == "warn":
+            warns.append(msg)
+
+    for i, j in exact_duplicate_pairs(cards):
+        errs.append(f"cards {i} and {j} are exact duplicates "
+                    "(same normalized front and back)")
+    for i, j in same_decision_pairs(cards):
+        errs.append(f"cards {i} and {j} test the same decision with the same "
+                    "answer; merge them, or change one card's target")
 
     tag_findings = tag_leak_findings(cards)
     errs.extend(f"card {i}: {msg}" for i, sev, msg in tag_findings if sev == "err")
     warns.extend(f"card {i}: {msg}" for i, sev, msg in tag_findings if sev == "warn")
+    return errs, warns
 
-    return errs, warns, info
+
+def check_cards(cards: list[Card], ledger_text: str | None = None,
+                source_text: str | None = None, require_kc_map: bool = False):
+    """The full concept-deck view: base structure + concept layer.
+
+    Practice decks use `check_structure` only.
+    """
+    errs, warns, info = check_structure(cards, ledger_text=ledger_text,
+                                        source_text=source_text,
+                                        require_kc_map=require_kc_map)
+    c_errs, c_warns = concept_checks(cards, ledger_text=ledger_text,
+                                     require_kc_map=require_kc_map)
+    return errs + c_errs, warns + c_warns, info
 
 
 def fix_for(message: str) -> str:
     """One actionable line for a gate error; the validator owns the check and the fix."""
     low = message.lower()
+    if "type-aware kc budget" in low or "type-aware budget" in low:
+        return ("lower the Ceiling, park/merge cards, or split the KC map so each "
+                "KC carries one core card plus at most one distinct decision")
+    if "test the same decision" in low:
+        return ("merge the two cards, or re-angle one to a different decision "
+                "(definition vs boundary vs failure vs next step)")
+    if "cloze blank repeats" in low:
+        return ("remove the repeated text from the front, or change the deletion "
+                "so the answer is not already visible")
     if "computation prompt in front" in low or "explicit computation verb" in low:
         return ("if the front asks for a method or meaning, rephrase without the verb; a "
                 "numeric result belongs in a problem set, not the front")
     if "evidence_quote is not in the extracted source" in low:
         return ("use a verbatim quote from the cited page, or set the KC source to "
                 "`derived` if the claim is self-contained")
+    if "complex inline math" in low:
+        return ("put it on its own `$$...$$` line; use `\\begin{aligned}` with `\\\\` "
+                "for multiple lines, or simplify the expression")
+    if "multiple-choice options share a line" in low:
+        return ("put each option on its own line; the renderer adds the break "
+                "before A./B./C. labels")
+    if "single-card" in low:
+        return ("add a distinct decision or merge the KC; do not add filler to "
+                "clear the count")
+    if "fact index" in low or "fact/definition kcs" in low:
+        return "merge facts into concept/mechanism KCs; do not add filler"
+    if "missing 'type'" in low:
+        return "set a KC family type in kcs.md (concept, procedure, condition, ...)"
+    if "type changed" in low:
+        return "restore the type or change the KC content; type is not a budget dial"
     if "need an evidence_quote" in low:
         return "add a short verbatim `evidence_quote` to that KC row in kcs.md"
     if "not in the kc map" in low or "unknown kc" in low:
@@ -1002,10 +1330,6 @@ def fix_for(message: str) -> str:
         return "merge the two KCs or make their claims genuinely distinct"
     if "no parsable kc table" in low:
         return "start kcs.md with `# KCs` and a pipe table; do not use a prose list"
-    if "single-card kc" in low:
-        return "merge the KC into its parent, add another card, or make it a prerequisite anchor"
-    if "every kc has exactly one card" in low:
-        return "the map is a card index; group cards under shared concepts"
     if "missing/empty 'source'" in low or "no source. use a locator" in low:
         return "add a page/slide/question locator, or `source: \"derived\"` for self-contained math"
     if "control char" in low:
@@ -1033,7 +1357,11 @@ def main():
     ap.add_argument("--source", help="extracted source markdown for quote grounding")
     args = ap.parse_args()
 
-    cards = load_cards(args.cards_json)
+    try:
+        cards = load_cards(args.cards_json)
+    except ValueError as exc:
+        print(f"validate_cards.py: {exc}", file=sys.stderr)
+        return 2
     ledger = Path(args.ledger).read_text() if args.ledger else None
     source = Path(args.source).read_text() if args.source else None
     require_map = bool(args.ledger and Path(args.ledger).name == "kcs.md")

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Build .apkg from cards.jsonl, with optional merge into an existing deck.
 
+The card and KC budgets are pipeline policies; this lower-level builder does not
+read Scope or the KC map. Build through `pipeline.py` for the budget gates.
+
 Text handling is delegated to render.py, which converts markdown to HTML and
 rewrites LaTeX to the delimiters Anki's bundled MathJax actually understands.
 There is no SVG step and no LaTeX rendering dependency -- see render.py for why.
@@ -178,6 +181,8 @@ def main() -> int:
                          "(e.g. SCHOOL::CIRCUITS::OPAMPS)")
     ap.add_argument("--allow-invalid", action="store_true",
                     help="build despite validate_cards.py errors (diagnosis only)")
+    ap.add_argument("--practice", action="store_true",
+                    help="base structural checks only (practice deck)")
     ap.add_argument("--media", action="store_true",
                     help="bundle card media (opt-in; off by default)")
     ap.add_argument("--media-root", default=None,
@@ -185,7 +190,11 @@ def main() -> int:
                          "(default: the directory holding the cards file)")
     args = ap.parse_args()
 
-    cards = load_cards(args.cards_json)
+    try:
+        cards = load_cards(args.cards_json)
+    except ValueError as exc:
+        print(f"  ! {exc}", file=sys.stderr)
+        return 2
 
     depths: dict[str, int] = {}
     if args.kcs:
@@ -210,8 +219,8 @@ def main() -> int:
     # The build path cannot see a bad front or a leaked delimiter, so the static
     # checks stop it by default. --allow-invalid is for diagnosis, not delivery.
     if not args.allow_invalid:
-        from validate_cards import check_cards
-        errs, _, _ = check_cards(cards)
+        from validate_cards import check_cards, check_structure
+        errs, _, _ = check_structure(cards) if args.practice else check_cards(cards)
         if errs:
             print(f"aborting: {len(errs)} validation error(s) "
                   "(pass --allow-invalid only for diagnosis)", file=sys.stderr)

@@ -23,9 +23,9 @@ initial acquisition (Rohrer & Taylor), so blocking by topic is usually correct n
 **Unlabelled retrieval** — real exams don't announce the chapter, so a topic-organised deck can
 train chapter-bound retrieval; handled only implicitly by stripping topic prefixes. **Worth
 memorising at all** — promoted to the value-case rule. **Contrastive design** — deliberately juxtaposing
-confusables (the reciprocal pair, wt% beside at%) is a feature; the deblater treats interference as
-a defect, but the confusion is the test. **Desirable difficulty is unbounded** — nothing checks
-whether a front gives away its own answer. **Practice cards with a full worked solution** —
+confusables (the reciprocal pair, wt% beside at%) is a feature; the debloater treats interference as
+a defect, but the confusion is the test. **Desirable difficulty is unbounded** — the gates catch a leaked cloze answer and a repeated
+decision; the adversarial lens owns the broader too-easy/too-hard band. **Practice cards with a full worked solution** —
 considered and declined: the Procedure guardrail rejects "a problem-set item wearing a card's
 clothes"; a full solution is not a retrieval target.
 

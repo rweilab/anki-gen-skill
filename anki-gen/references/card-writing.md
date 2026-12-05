@@ -1,7 +1,8 @@
 # Card-writing detail
 
-This is the working detail behind the ten hard rules. Read the part you are about to write
-against, not the whole thing.
+This is the working detail behind the ten hard rules for the **concept** profile. Read the part
+you are about to write against, not the whole thing. A practice deck may use recognition/MCQ; it
+still needs source grounding, one decision, and an answer-first back.
 
 Sections: symbols · tier-zero · anchors · front/back length · course language · calibration ·
 retrieval success · cloze · backs explain · provenance · Procedure · cross-card pointers ·
@@ -18,10 +19,32 @@ Write symbols in MathJax, not plain text: `$P_{0}$`, not `P_0`; `$\rho_{\text{oi
 `ρ_obj`; `$V_{\text{sphere}}$`, not `Vsphere`. Use `\text{}` for descriptive word subscripts.
 Code spans are the exception. A bare `X_y` outside math is a validator warning.
 
+### Display equations, not one-line derivations
+
+A formula on its own line is rendered as a display block automatically. Use that for anything with
+a fraction, integral, sum, limit, or more than a few symbols; keep inline math for short relations
+such as `$F=ma$`. In display, use `\frac`/`\dfrac` (not `\tfrac`) and `\text{}` for word
+subscripts. For a multi-step derivation, use `aligned` with `\\` and align on `=`:
+
+```latex
+$$
+\begin{aligned}
+V &= \frac{1}{4\pi\epsilon_0}\frac{q}{r}, \\
+E &= -\frac{dV}{dr}.
+\end{aligned}
+$$
+```
+
+Do not pack a derivation into one line or a sentence. Complex inline math warns; standalone math
+auto-displays. The renderer owns the conversion; write `$...$`/`$$...$$`, not `\(...\)` in
+cards.jsonl.
+
 ### Every card belongs to a KC
 
 A card is one retrieval rep. `kcs.md` owns the KC/value contract; `authoring.md` owns fields.
-Single-card KCs are allowed when the card is a complete high-value decision; no filler.
+A single-card KC is allowed only for a budget-1 family (anchor, boundary, integration, error,
+metacognition, fact, formula, definition, representation, schema); concept/mechanism/condition/
+procedure/derivation singles are errors. Add a distinct decision or merge; no filler.
 
 ### A tier-zero card comes before the formula cards
 
@@ -84,7 +107,7 @@ benefit from *shared context*. Splitting into Basic cards gets scheduling but lo
 gets both. Do not use it for prose (nothing to delete), concept cards, or a single formula whose
 whole answer is the deletion.
 
-**Three constraints that bite:**
+**Four constraints that bite:**
 
 1. **No math inside a deletion — above all no braces.** Anki's cloze parser ends a deletion at the
    **first** `}}`, so `{{c4::$a = \frac{4R}{\sqrt{3}} \approx 2.31R$}}` closes at the `}}` inside
@@ -92,7 +115,7 @@ whole answer is the deletion.
    **unrecoverable by brace-depth counting**. Delete a word, never an expression: `edge length a =
    {{c1::2R}}`. Unicode `√`, `≈`, `·` render fine and carry no braces: `a = {{c1::4R/√3}}`. If
    the answer is a braced symbol (`{hkl}`), show the symbol and blank the words, or move it to the
-   back. `check_cloze_braces()` rejects it at build time.
+   back. The validator and `check_cloze_braces()` both reject it.
 2. **Delete the answer, not the question.** Removing the *term* and leaving its description tests
    recognition; you want production. Show the symbol only when it cannot legally sit in a deletion,
    and say so in the back.
@@ -203,7 +226,17 @@ makes sense as a computation — ask about the *structure* of the answer.
 - ❌ Multi-step computation on the front → ✅ "What are the steps of Gaussian elimination?"
   (Procedure layer)
 
-Cards test **understanding, recognition, boundaries** — never mechanical computation.
+Concept cards test **understanding, application, boundaries** — never mechanical computation;
+practice may use recognition/cued selection.
+
+**The usable band.** Target a card the learner can answer after one careful read but not instantly:
+effortful, successful retrieval. **Too easy** is recognition, a yes/no, the answer already on the
+front, or a cloze blank whose word is visible in the same sentence. **Too hard** is a computation,
+several decisions in one card, an anchor the deck has not introduced, or a cue that does not name
+its target. The band is a judgement, not a score; the gates catch only the deterministic shapes.
+
+The adversarial and debloat passes use the same three questions: answerable after one read, one
+decision, distinct from a sibling (or a deliberate contrast).
 
 ### Retrieval angles and density
 
@@ -223,6 +256,14 @@ Pick the angle that tests what is hard about *that* knowledge; do not generate o
 
 This is a menu, not a checklist. Most concepts want one angle; a few want two. Six near-cards
 from one topic is padding. The scope gate is the brake, not the card count.
+
+**One card per distinct decision.** Before a second card for a KC, name the different decision it
+tests (definition vs boundary vs failure vs next step). If it is the same decision and the same
+answer, it is one card. A different cue on the same answer ("what is it" vs "why does it hold") is
+a different decision and stays. The same-decision gate errors on the first shape; the debloat pass
+owns the second. A third card for one KC is padding unless the KC map is split. The concept build
+refuses a deck above the type-aware KC budget (derived from type); a topic over the healthy range
+is a scope signal, not a target. Practice decks use the caller's count and skip this cap.
 
 ### Every card carries a provenance footer
 

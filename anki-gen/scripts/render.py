@@ -62,6 +62,12 @@ MATH_RE = re.compile(
 # author's stray delimiter, which it was not.
 CODE_RE = re.compile(r"`[^`]+?`", re.DOTALL)
 
+# Multiple-choice labels: A. / A) / (A) / 1. / 1).  A line that starts with one
+# gets a visual break before it; more than one on one line is the validator's job.
+OPTION_LABEL = r"(?:\(?[A-Za-z]\)|[A-Za-z][.)]|\d+[.)])"
+OPTION_MARK = re.compile(r"(?:(?<=\s)|^)" + OPTION_LABEL + r"\s*(?=\S)")
+OPTION_LINE = re.compile(r"^\s*" + OPTION_LABEL + r"\s*(?=\S)")
+
 
 # ------------------------------------------------------------------ math
 def _clean_tex(tex: str) -> str:
@@ -115,9 +121,33 @@ def _extract_math(text: str):
     return "".join(parts), found
 
 
+def _promote_standalone_inline(tmpl: str, found) -> str:
+    """A source line containing only inline math becomes a display equation.
+
+    Authors often put a formula on its own line with `$...$`; that is a display
+    equation in intent. Promoting it gives fractions and limits readable size
+    without requiring every card to know `$$...$$`.
+    """
+    lines = []
+    for line in tmpl.split("\n"):
+        if re.fullmatch(r"\s*(?:\x00M\d+\x00\s*)+", line):
+            indexes = [int(x) for x in re.findall(r"\x00M(\d+)\x00", line)]
+            for idx in indexes:
+                tex, _ = found[idx]
+                found[idx] = (tex, True)
+            line = re.sub(r"\x00M(\d+)\x00",
+                          lambda m: PH_D.format(int(m.group(1))), line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def _restore_math(html: str, found) -> str:
     for i, (tex, display) in enumerate(found):
         body = _clean_tex(tex)
+        if display:
+            # tfrac is an inline-sized fraction; in a display block it makes the
+            # division harder to read. Promote it to the full-size form.
+            body = re.sub(r"\\tfrac(?![A-Za-z])", r"\\dfrac", body)
         repl = (f'<div class="math-block">\\[{body}\\]</div>'
                 if display else f"\\({body}\\)")
         html = html.replace(PH_D.format(i), repl).replace(PH_M.format(i), repl)
@@ -237,6 +267,8 @@ def _flow(lines) -> str:
         if not ln.strip():
             continue
         hard = ln.endswith("  ") or ln.rstrip().endswith("\\")
+        if out and OPTION_LINE.match(ln) and not out[-1].endswith("<br>"):
+            out[-1] += "<br>"
         out.append(ln.strip().rstrip("\\").rstrip() + ("<br>" if hard else ""))
     return " ".join(out)
 
@@ -338,9 +370,16 @@ def _md_to_html(md: str) -> str:
 
 
 # ------------------------------------------------------------------- api
-def to_html(text: str) -> str:
-    """Card text (markdown + $LaTeX$) -> HTML Anki renders correctly."""
+def to_html(text: str, *, auto_display: bool = True) -> str:
+    """Card text (markdown + $LaTeX$) -> HTML Anki renders correctly.
+
+    `auto_display` promotes a math-only line to a display block. Cloze hints and
+    answers are fragments, so `render_cloze()` disables it there; a `$h$` hint
+    must stay inline inside the blank.
+    """
     tmpl, found = _extract_math(text)
+    if auto_display:
+        tmpl = _promote_standalone_inline(tmpl, found)
     tmpl = _esc(tmpl)              # escape prose only; math is placeholdered
     html = _paragraph_sections(_md_to_html(tmpl))
     return _restore_math(html, found).replace(PH_S, "&#36;")
@@ -379,7 +418,7 @@ CSS = """.card { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Rob
 .objects { font-size: 11px; color: #98989d; letter-spacing: .04em;
            margin: -6px 0 12px; }
 hr#answer { border: 0; border-top: 1px solid #dcdee0; margin: 18px 0 14px; }
-.math-block { text-align: center; margin: 12px 0; }
+.math-block { text-align: center; margin: 12px 0; max-width: 100%; overflow-x: auto; }
 .src { margin-top: 16px; padding-top: 8px; border-top: 1px dotted #d8dadd;
        font-size: 12px; color: #9a9aa0; }
 .src-url { word-break: break-all; }

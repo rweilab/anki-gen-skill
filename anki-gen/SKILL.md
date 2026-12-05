@@ -18,6 +18,34 @@ lives there; the `.apkg` is the only new file in the caller's directory. Keep so
 `<folder>/.anki-gen-temp/<slug>-<date>` for `$WORK`, keep the sources at the parent, and write the
 `.apkg` to the pinned folder.
 
+## Deck profiles
+
+Two profiles share one pipeline; write `goal: concept|practice` in `intake.md`. Infer from the
+prompt; concept is the default, zero questions is normal, and one is allowed only for two materially different decks.
+
+| Goal | Card job | Gates | KC map |
+|---|---|---|---|
+| `concept` | durable recall, production, near-miss | base + concept | `type` required; family budget |
+| `practice` | recognition/MCQ or production, caller-owned | base only | structural; no KC cap |
+
+Practice decks are still source-grounded and reviewed; they skip concept gates only, and their
+`Ceiling` counts examples/decisions, not cards.
+
+## Run order and hard stops
+
+1. **Route** — new deck, imported deck, or scanned source.
+2. **Intake** — infer scope, depth, and profile; default high-yield and concept. Zero questions is
+   normal; ask one only when genuinely ambiguous, never a battery. Write Scope/`Ceiling`.
+3. **Extract** — one `pipeline.py --sources` call; wait.
+4. **Author** — KCs first; one card per decision; one `cards.jsonl`; write.
+5. **Gates** — one call; fix errors in one write; warnings are signals, not targets.
+6. **Review** — URL first; human and adversarial may run in parallel; one write; re-audit if scope/KC/priority/card-set changes.
+7. **Build** — budget/import. Cleanup/report.
+
+**Never:** self-set `review: no review` on a first generation; unzip `.apkg` or the live DB; set
+a concept `Ceiling` above the type-aware KC budget; use Python/sed/`cat` to assemble or patch
+cards; run an adversarial pass before its review snapshot.
+
 ## Route first
 
 - **New deck** from sources: follow the seven-step runbook below.
@@ -27,17 +55,22 @@ lives there; the `.apkg` is the only new file in the caller's directory. Keep so
   read-only.
 - **Scanned or handwritten source**: use the separate `image-vision` skill first,
   then the runbook.
+- **Past Anki decks**: user inputs, not auto-ignore. Normalize path/name and route to merge
+  (`--merge-existing`), live revision (`revision.py`), or ignore only when asked; never unzip.
 
 ## Quality kernel
 
-These ten rules apply to every card. Read the relevant sections of `references/card-writing.md`
-before writing; do not author from the source alone. If the harness cannot select sections, read
-the file once at authoring, not at intake.
+These ten rules are the concept-deck bar. A practice deck may use recognition or MCQ, but still
+needs source grounding, one decision, and an answer-first back. Read the relevant sections of
+`references/card-writing.md` before writing; do not author from the source alone. If the harness
+cannot select sections, read the file once at authoring, not at intake.
 
 1. **Source-grounded.** Every card has a locator, or `source: "derived"` for self-contained math.
-2. **One retrieval decision.** A wrong answer points to one thing to repair.
+2. **One retrieval decision.** A wrong answer points to one thing to repair. A second card for
+   the same KC must test a different decision; the same decision with the same answer is one card.
 3. **One unambiguous cue.** Two experts would give the same answer; the cue does not leak it.
-4. **Production, not recognition.** No computed answer on the front.
+4. **Production, not recognition.** Concept decks only; no computed answer on the front.
+   Practice decks may test recognition or MCQ.
 5. **Conditions on the card.** Assumptions, units, and symbol definitions travel with it.
 6. **Near-miss discrimination.** The card separates the target from a tempting alternative.
 7. **Answer first.** The first back sentence answers the front; the why adds mechanism,
@@ -72,12 +105,13 @@ Seven steps; no parallel path. Read only the current step's reference; more cont
 4. **Gates.** Run one gates call. It writes `gates.json`, `review_plan.json`,
    `review_packet.md`, and `roi.txt`. Fix all errors in one whole-file rewrite, then run one gates
    call again. Do not run a separate validator after every edit.
-5. **Review.** Start the web review. Wait. If no human reviewer is available, skip the page and say
-   "not manually reviewed; static checks only." Run one full-deck adversarial subagent pass whenever
-   a read-only subagent is available; skip only if none exists. Read the human's low scores/comments
-   and the adversarial findings; apply both in one complete write of `cards.jsonl`. If human feedback
-   exists, run one gates call to create `review_actions.json`; fill every score-1 action/target, set
-   `"status": "resolved"`, then build.
+5. **Review.** Start the web review and hand over the URL. Run one full-deck adversarial pass on
+   the same review snapshot in parallel when scope/KCs/priorities are stable; read `roi.txt` and
+   apply every `MERGE`/`REANGLE`/`CUT`/`SPLIT`/`ADD ANCHOR` and ROI/debloat decision in one write. A SPLIT
+   needs a new card, or a named card that owns the dropped decision; never re-angle to protect a
+   budget. If human feedback changes scope/KCs/priorities/card set, treat the pass as stale and
+   run a fresh adversarial pass on the final deck. Only if the caller explicitly declines, set
+   `review: no review`; never self-declare. State kept flags; score-1 actions, resolve, build.
 6. **Build.** Run one build call. It validates the real import.
 7. **Cleanup.** Stop the review server, delete `$WORK` in full, leave only the `.apkg`.
 
@@ -106,7 +140,7 @@ python3 "$SKILL/scripts/review_server.py" --cards "$WORK/cards.jsonl" \
 python3 "$SKILL/scripts/pipeline.py" --cards "$WORK/cards.jsonl" --gates-only --build \
   --out "$WORK" --deck-name "Deck Name" --out-apkg ./Deck.apkg
 # If images are on (default for slides/video/figure-bearing PDFs), append: --media --media-root "$WORK"
-# If the caller wants revision context, append: --context
+# Optional: --context; to merge a referenced .apkg: --merge-existing path/to/existing.apkg
 ```
 
 `pipeline.py --sources` accepts directories and excludes `$WORK`. One call covers documents and
@@ -129,22 +163,22 @@ Write `$WORK/kcs.md` before the cards:
 | nodal.supernode | boundary | A voltage source between non-reference nodes needs a supernode | One-card exception; one card is the complete decision | nodal.steps | "supernode" | Slides 4a p.24 |
 ```
 
-Rules, all scale-free:
+Rules (concept profile unless noted):
 
-- Every card names an existing `kc`.
-- **Single-card KCs are allowed.** `why` must make the value case: reused, exam-weighted,
-  error-prone, prerequisite, or high-value exception. A single-card `concept`/`mechanism` warns;
-  other types (`condition`, `procedure`, `representation`, `schema`, `boundary`, `error`,
-  `metacognition`, `integration`, `anchor`) may be singles.
-- A too-granular map warns (more KCs than half the deck); duplicate `claim`s are errors. Do not add
-  cards/types to clear a warning.
-- No filler cards for a KC count; park the weaker candidate in `intake.md` § Scope.
-- Every `requires` resolves. Source-dependent KCs need an `evidence_quote` from the corpus;
-  `derived` is exempt.
-- `type`/`stratum` are optional; `topic` is the scope link.
-
-A KC with no cards warns: remove it or park it with a reason. `Ceiling: N` is a soft cap set
-**before** writing, from scope; the gate warns, never cuts. The human decides.
+- Every card names an existing `kc`. `type` is required in a new `kcs.md` and drives the budget.
+- **Budget-2 families:** concept, mechanism, condition, procedure, derivation. A single-card KC
+  there is an error: add a distinct decision or merge; do not add filler.
+- **Budget-1 families** (fact, formula, definition, representation, schema, integration, boundary,
+  error, metacognition, anchor) may be single when `why` makes the value case.
+- **Fact index:** more than half the KCs fact/formula/definition, across more than one topic, is an
+  error; a single-topic L1 fact/definition set is fine.
+- `requires` resolves; source-dependent KCs need an `evidence_quote` (`derived` exempt); duplicate
+  claims are errors; a KC with no cards warns.
+- **Practice:** `kcs.md` is structural, `type` is optional, and there is no KC cap.
+- `type` is content, not a budget dial: a type change with an unchanged claim is an error. An
+  all-2/budget-2 map is a review signal, not a target; check for padding/type inflation.
+- No self-cap. The type-aware budget derives from type (32 KCs: 27 concept + 5 procedure = 64);
+  `Ceiling` is a cap, not a target. `Over-ceiling: <reason>` covers a valid ceiling overrun only.
 
 ## Media
 
@@ -175,29 +209,34 @@ only bulk-pixel path, and the normal media rule still forbids main-model bulk vi
 
 ## Review
 
-On the first generation, run the web review by default. On later changes, ask whether to
-reopen it; if declined, say “not manually reviewed; static checks plus the adversarial pass.”
+On the first generation, start the web review and hand over the URL. Only if the caller explicitly
+declines, record `review: no review` and say "not manually reviewed; static checks plus the
+adversarial pass." Never self-declare no review. On later changes, ask whether to reopen it.
 
-Run the server in the background; hand over one sentence and the URL alone; wait. Do not print card
+Run the server in the background; hand over one sentence and the URL alone. Do not print card
 text. On “done”, one gates call → apply all feedback in one complete `cards.jsonl` write → fill
-`review_actions.json` and set `"status": "resolved"` → build (which runs the gates once more).
-No feedback: no action file; build.
-
-Stop a stuck server with `curl -X POST <url>/finish`, never `pkill -f`. Score 1 is calibration
-(“known / too easy”), not automatic rejection; score 5 is the only removal verdict.
+`review_actions.json` and set `"status": "resolved"` → build. No feedback: no action file; build.
 
 The full-deck adversarial reviewer is mandatory when a read-only subagent/task tool is available.
-Give it `$WORK/review_packet.md` only (the gates call writes every card into it), after the web
-review is open or after the gates call when the page is skipped, and ask for one finding line per
-card. It never rewrites or certifies. Skip only when no subagent exists. Do not rerun it after a
-formatting-only change; render one card instead.
+It may run in parallel with human review on the same `review_packet.md` when scope/KCs/priorities
+are stable; do not rewrite cards while both run. Give it the packet only and ask for one action per
+card: `KEEP | MERGE <n> | REANGLE: <decision> | CUT | SPLIT | ADD ANCHOR — card n — reason`.
+It never rewrites. If human feedback changes scope/KCs/priorities/card set, the pass is stale:
+run a fresh pass on the final deck. Formatting-only changes need no rerun; render one card.
+
+Stop a stuck server with `curl -X POST <url>/finish`, never `pkill -f`. Score 1 is calibration
+(“known / too easy”), not automatic rejection; score 5 is the only removal verdict. Every human
+comment is an action, including score 2–4 comments; a diagram request gets a source image or an
+explicit “no source” note. The human review is primary; the adversarial pass is secondary.
 
 ## Build, cleanup, report
 
-The build runs gates and import validation in one call. It refuses missing `intake.md` § Scope or
-`kcs.md` (unless `--allow-missing-artifacts` for a draft), unresolved `review_actions.json`, media
-risks, or validation errors. `--context` writes a dossier; otherwise the `.apkg` is the only output.
-Name it from the deck name with `::` → `-` (`COLD-TEST.apkg`).
+The build runs gates and import validation in one call. It refuses a missing `intake.md` § Scope,
+`kcs.md`, or `Ceiling` budget (unless `--allow-missing-artifacts` for a draft), a concept
+type-aware KC overrun, an unjustified overrun, unresolved `review_actions.json`, media risks, or
+validation errors. A practice build skips the card-ceiling/KC-cap refusals; review still applies.
+`--context` writes a dossier; otherwise the `.apkg` is the only output. Name it with `::` → `-`
+(`COLD-TEST.apkg`).
 
 After a successful build, delete `$WORK` in full. Do not create a source folder or keep the deck
 script. Never delete a pre-existing file. Remove `scripts/__pycache__` if present.
@@ -206,17 +245,19 @@ Report:
 
 ```text
 <path/to/deck.apkg>   ·   N cards
+Budget: N cards / ceiling M / KC cap K (or n/a — practice)
 Study first: <2–3 highest-weight topics, and why>
 Assumed: <the one or two assumptions you made>
-Quality: DONE / DONE WITH WARNINGS / NOT REVIEWED / BLOCKED — one line
+Quality: DONE / DONE WITH WARNINGS / NOT REVIEWED / BLOCKED — warning mix from gates.json
 Review: human N/M (X%), U unshown; adversarial M/M
+Adversarial: M/M findings — applied X merge, Y re-angle, Z cut, W split, V anchor; re-audit after scope/KC/card-set change: yes/no
 <optional: a one-line cut list>
 ```
 
 Do not narrate jargon — stage numbers, validator counts, or work-file names; short plain-language
 status while it runs is fine. Never quote card text; that is
 what the review page is for. For an expert caller, add validator warnings, ROI reading, and
-what the review found. The `Assumed:` line is mandatory whenever you skipped a question.
+what the review found. The `Assumed:` line is mandatory whenever you inferred scope.
 
 ## Stop rules
 
@@ -224,9 +265,11 @@ what the review found. The `Assumed:` line is mandatory whenever you skipped a q
   write, one post-feedback whole-file write. One gates call per batch, one repeat after a fix, one
   after review; build has its own gate. One build.
 - Never spawn a child `opencode` process or recursively invoke this skill.
-- No deck scripts or ad-hoc Python to patch cards. Rewrite the file.
-- One whole-file write for a global symbol/formatting or review change, never per card.
-- A blank line is a paragraph; two trailing spaces are a hard break. Literal `<br>` warns.
+- No deck scripts or ad-hoc Python/sed/`cat` to assemble or patch cards. Use the `write` tool;
+  one `cards.jsonl`. No `.apkg` or live-DB inspection; imported decks use `revision.py`.
+- One whole-file write for a global symbol/formatting or review change, never per card. The
+  post-review write includes ROI/debloat decisions; no separate debloat pass.
+- No adversarial pass before the review packet; parallel review is allowed, but rerun after any scope/KC/priority/card-set change. No self-declared `review: no review`.
 - After a render/formatting change, reopen review or render one card.
 - No reading `scripts/` unless a gate error names a confirmed script bug; use its `fix:` hint.
 - No extractor/validator/media-index/builder script as a parallel path; use `pipeline.py`.
@@ -236,17 +279,6 @@ what the review found. The `Assumed:` line is mandatory whenever you skipped a q
   headings plus `grep`/line ranges instead of every per-source file.
 - If a command fails twice for the same reason, stop and report.
 - If you exceed your own budget by 50%, stop and report.
-
-## How much to ask
-
-Everything technical is for you. The caller sees questions and jargon.
-
-- **Short/casual:** at most one question (deck name); infer, state assumptions, run gates silently.
-- **Iterating/tradeoff:** be verbose; show judgement, validator, and review detail.
-- **No request, material present:** ask chapter/topic/exam/whole folder; wait.
-- **No sources:** print `references/getting-started.md`; stop.
-
-Interaction controls questions; calibration controls backs.
 
 ## References
 

@@ -55,7 +55,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cardid import card_hash, load_cards                       # noqa: E402
 from schema_types import Card                                  # noqa: E402
-from validate_cards import TIER_ZERO, exact_duplicate_pairs, findings   # noqa: E402
+from validate_cards import TIER_ZERO, review_findings  # noqa: E402
 
 DEFAULT_PER_TOPIC = 1
 
@@ -74,21 +74,18 @@ def _short(msg: str) -> str:
     return msg.split(" -- ", 1)[1] if " -- " in msg else msg
 
 
-def flagged_reasons(cards: list[Card]) -> dict[int, list[str]]:
+def flagged_reasons(cards: list[Card], practice: bool = False) -> dict[int, list[str]]:
     """card number -> the reasons the validators distrust it. Info lines excluded.
 
+    Practice decks use the base layer only; concept decks add the concept checks.
     Exact normalized duplicates are surfaced here; soft answer-overlap similarity is
     intentionally not part of the default triage path.
     """
     out: dict[int, list[str]] = {}
-    for i, sev, msg in findings(cards):
+    for i, sev, msg in review_findings(cards, practice=practice):
         if i == 0 or sev == "info":
             continue
         out.setdefault(i, []).append(_short(msg))
-
-    for i, j in exact_duplicate_pairs(cards):
-        for a, b in ((i, j), (j, i)):
-            out.setdefault(a, []).append(f"exact duplicate of card {b}")
     return out
 
 
@@ -152,8 +149,10 @@ def reason_type(reason: str) -> str:
     defect; the reviewer needs to see one of them, not every instance.
     """
     r = " ".join(reason.split())
-    if r.startswith("near-duplicate front"):
-        return "near-duplicate fronts"
+    if r.startswith("exact duplicate of card"):
+        return "exact duplicates"
+    if r.startswith("same decision as card"):
+        return "same-decision duplicates"
     for cut in (" (", " '", ";", ":", " --"):
         i = r.find(cut)
         if i > 8:
@@ -161,9 +160,10 @@ def reason_type(reason: str) -> str:
     return r[:60]
 
 
-def select(cards: list[Card], per_topic: int, max_total: int):
+def select(cards: list[Card], per_topic: int, max_total: int,
+           practice: bool = False):
     """Return (entries, stats) -- see the axis table above for what each entry is for."""
-    flagged = flagged_reasons(cards)
+    flagged = flagged_reasons(cards, practice=practice)
     media_ids = [i for i, c in enumerate(cards, 1) if c.get("media")]
     tz = {i for i, c in enumerate(cards, 1) if is_tier_zero(c)}
     topic_of = {i: str(c.get("topic") or "untopiced") for i, c in enumerate(cards, 1)}
@@ -408,9 +408,15 @@ def main() -> int:
                          f"never trimmed to meet it; breadth and depth are (default "
                          f"{DEFAULT_MAX})")
     ap.add_argument("--json", action="store_true", help="print the plan, write nothing")
+    ap.add_argument("--practice", action="store_true",
+                    help="base-only risk flags for a practice deck")
     args = ap.parse_args()
 
-    cards = load_cards(args.cards_json)
+    try:
+        cards = load_cards(args.cards_json)
+    except ValueError as exc:
+        print(f"triage.py: {exc}", file=sys.stderr)
+        return 2
     if not isinstance(cards, list) or not cards:
         print("no cards to triage", file=sys.stderr)
         return 2
@@ -418,7 +424,8 @@ def main() -> int:
         print("--per-topic and --max must not be negative", file=sys.stderr)
         return 2
 
-    entries, stats = select(cards, args.per_topic, args.max)
+    entries, stats = select(cards, args.per_topic, args.max,
+                            practice=args.practice)
     plan = build_plan(args.cards_json, cards, entries, stats, args.per_topic, args.max)
 
     if args.json:

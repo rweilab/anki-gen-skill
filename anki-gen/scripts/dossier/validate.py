@@ -153,7 +153,7 @@ def validate(context: dict | None = None, selector: str | None = None) -> dict:
             warnings.append(_finding("W_COUNTS",
                                      f"manifest counts.{key}={counts.get(key)} != {actual}",
                                      warning=True))
-    for name in ("intake.md", "scope_gate.md", "authoring_ledger.md"):
+    for name in ("intake.md", "kcs.md"):
         path = Path(context["path"]) / "evidence" / name
         if not path.is_file():
             warnings.append(_finding("W_EVIDENCE", f"missing evidence/{name}",

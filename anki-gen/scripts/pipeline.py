@@ -457,7 +457,7 @@ def _feedback_sha(out: Path) -> str:
     return digest.hexdigest()
 
 
-def _review_actions_doc(cards: list[Card], plan: dict, out: Path,
+def _review_actions_doc(cards: list[Card], out: Path,
                         scale_rows: list[dict], recall_rows: list[dict]) -> dict:
     by_hash = {card_hash(c): i for i, c in enumerate(cards, 1)}
     score5, score1, score4 = [], {}, []
@@ -594,6 +594,9 @@ def review_actions_state(out: Path, cards_path: Path | None = None,
         except (OSError, json.JSONDecodeError):
             return {"required": True, "state": "invalid", "path": action,
                     "legacy": False}
+        if not isinstance(doc, dict):
+            return {"required": True, "state": "invalid", "path": action,
+                    "legacy": False, "detail": "review_actions.json must be an object"}
         state = str(doc.get("status") or "unset").lower()
         if state != "resolved":
             return {"required": True, "state": state, "path": action,
@@ -601,7 +604,16 @@ def review_actions_state(out: Path, cards_path: Path | None = None,
         if doc.get("feedback_sha") != _feedback_sha(out):
             return {"required": True, "state": "stale", "path": action,
                     "legacy": False}
-        for index, item in enumerate(doc.get("score1") or []):
+        score1 = doc.get("score1") or []
+        score5 = doc.get("score5") or []
+        if not isinstance(score1, list) or not isinstance(score5, list):
+            return {"required": True, "state": "invalid", "path": action,
+                    "legacy": False,
+                    "detail": "score1 and score5 must be arrays"}
+        for index, item in enumerate(score1):
+            if not isinstance(item, dict):
+                return {"required": True, "state": "invalid", "path": action,
+                        "legacy": False, "detail": f"score1[{index}] must be an object"}
             action_name = str(item.get("action") or "").strip().strip("`").lower()
             target = str(item.get("target") or "").strip()
             if action_name not in VALID_REVIEW_ACTIONS:
@@ -614,7 +626,10 @@ def review_actions_state(out: Path, cards_path: Path | None = None,
                         "legacy": False,
                         "detail": f"score1[{index}].target is required"}
         hashes = {card_hash(c) for c in (cards or [])}
-        for item in doc.get("score5") or []:
+        for item in score5:
+            if not isinstance(item, dict):
+                return {"required": True, "state": "invalid", "path": action,
+                        "legacy": False, "detail": "score5 entries must be objects"}
             if str(item.get("hash") or "") in hashes:
                 return {"required": True, "state": "incomplete", "path": action,
                         "legacy": False,
@@ -629,14 +644,14 @@ def review_actions_state(out: Path, cards_path: Path | None = None,
     return {"required": True, "state": "missing", "path": action, "legacy": False}
 
 
-def _ensure_review_actions(out: Path, cards: list[dict], plan: dict,
+def _ensure_review_actions(out: Path, cards: list[dict],
                            cards_path: Path | None = None) -> dict:
     state = review_actions_state(out, cards_path, cards)
     if (state["required"] and state["state"] in ("missing", "stale")
             and not ((out / LEGACY_REVIEW_ACTIONS).is_file()
                      and not (out / REVIEW_ACTIONS).is_file())):
         scale_rows, recall_rows = _feedback_rows(out)
-        doc = _review_actions_doc(cards, plan, out, scale_rows, recall_rows)
+        doc = _review_actions_doc(cards, out, scale_rows, recall_rows)
         (out / REVIEW_ACTIONS).write_text(json.dumps(doc, indent=2) + "\n")
         state = review_actions_state(out, cards_path, cards)
     return state
@@ -676,6 +691,13 @@ def _intake_review(out: Path) -> str:
     return match.group(1).lower() if match else "default"
 
 
+def _intake_goal(out: Path) -> str:
+    """The intake's deck goal; missing means the default (concept)."""
+    text = _read_optional(out / "intake.md")
+    match = re.search(r"(?mi)^\s*-?\s*goal\s*:\s*(concept|practice)\b", text)
+    return match.group(1).lower() if match else "concept"
+
+
 def _extracted_figures(out: Path) -> int:
     """Figure count from extraction state, falling back to source manifests."""
     state = _load_state(out)
@@ -700,7 +722,7 @@ def write_review_packet(out: Path, cards: list[Card], plan: dict,
     The reviewer sees every card, its KC rows/evidence, and the intake/scope
     context. It never receives the extracted corpus.
     """
-    from validate_cards import parse_kc_map
+    from validate_cards import kc_shape, parse_kc_map
 
     reasons = {e["i"]: e for e in plan.get("entries") or []
                if isinstance(e.get("i"), int)}
@@ -743,6 +765,12 @@ def write_review_packet(out: Path, cards: list[Card], plan: dict,
             lines.append(f"| {kc_id} | {row.get('type','')} | {row.get('claim','')} | "
                          f"{row.get('source','')} | {quote} | {req} |")
         lines.append("")
+        shape = kc_shape(cards, kcs)
+        type_mix = ", ".join(f"{name} {count}" for name, count in
+                             shape["types"].items()) or "none"
+        lines += ["## KC shape", "",
+                  f"{shape['kcs']} KCs; {shape['two_card_kcs']} at 2 cards; "
+                  f"types: {type_mix}. Flag padding or type inflation.", ""]
 
     lines += ["## Cards", ""]
     for e in selected:
@@ -820,9 +848,38 @@ def _roi_risks(text: str) -> tuple[list[int], int]:
     return split_cards, restatements
 
 
+def _warn_category(message: str) -> str:
+    """A short category for the final report; never hides the full message."""
+    low = message.lower()
+    if "topic tag" in low or "front-visible tag" in low:
+        return "tag"
+    if "evidence_quote" in low:
+        return "evidence"
+    if "tier-zero" in low:
+        return "tier-zero"
+    if "topic " in low or "one-card topics" in low:
+        return "topics"
+    if "has no cards" in low:
+        return "coverage"
+    if "stratum" in low:
+        return "stratum"
+    if "ceiling" in low:
+        return "ceiling"
+    if "figure" in low:
+        return "media"
+    if "requires cycle" in low or "requires unknown" in low:
+        return "requires"
+    if "complex inline math" in low:
+        return "math"
+    if "kc shape" in low:
+        return "shape"
+    return "other"
+
+
 def stage_gates(cards_path: Path, out: Path) -> dict:
     """Validate, triage and ROI on the written deck. Consumes the FILE, returns counts."""
-    from validate_cards import check_cards, parse_kc_map
+    from validate_cards import (check_cards, check_structure, kc_card_budget,
+                                kc_shape, parse_kc_map)
     from triage import select, build_plan
     from media_index import audit_cards
     import roi_report
@@ -832,24 +889,49 @@ def stage_gates(cards_path: Path, out: Path) -> dict:
     state = _load_state(out)
     previous_sig = state.get("cards_sig")
     previous_streak = int(state.get("small_change_streak") or 0)
+    practice = _intake_goal(out) == "practice"
     kc_path = out / "kcs.md"
     if not kc_path.is_file():
         kc_path = out / "authoring_ledger.md"
     ledger_text = kc_path.read_text() if kc_path.is_file() else None
+    kc_map, _, _, _ = parse_kc_map(ledger_text or "")
+    kc_types = {kc: str(row.get("type") or "").strip().lower()
+                for kc, row in kc_map.items()}
+    kc_claims = {kc: row.get("claim") or "" for kc, row in kc_map.items()}
+    kc_total = len(kc_map)
+    kc_budget = None if practice else (kc_card_budget(kc_map) if kc_map else None)
     corpus_parts = []
     for name in ("sources.md", "transcripts.md"):
         path = out / name
         if path.is_file():
             corpus_parts.append(path.read_text())
     source_text = "\n\n".join(corpus_parts) or None
-    errs, warns, info = check_cards(cards, ledger_text=ledger_text,
-                                    source_text=source_text,
-                                    require_kc_map=kc_path.name == "kcs.md")
+    validate = check_structure if practice else check_cards
+    errs, warns, info = validate(cards, ledger_text=ledger_text,
+                                 source_text=source_text,
+                                 require_kc_map=kc_path.name == "kcs.md")
+    type_baseline = dict(kc_types)
+    claim_baseline = dict(kc_claims)
+    if not practice and kc_map:
+        previous_types = state.get("kc_types") or {}
+        previous_claims = state.get("kc_claims") or {}
+        for kc_id, typ in kc_types.items():
+            old_type = previous_types.get(kc_id)
+            old_claim = previous_claims.get(kc_id)
+            if old_type is not None and old_claim == kc_claims.get(kc_id):
+                if typ and old_type != typ:
+                    errs.append(
+                        f"KC {kc_id!r} type changed {old_type!r} -> {typ!r} with "
+                        "an unchanged claim; type is a classification, not a "
+                        "budget dial. Change the KC content, split/merge it, or "
+                        "restore the type.")
+                type_baseline[kc_id] = old_type
+                claim_baseline[kc_id] = old_claim
     small_change_streak, loop = _loop_state(
         previous_sig if isinstance(previous_sig, list) else None,
         cards_sig, previous_streak, bool(errs))
 
-    entries, stats = select(cards, 1, 12)
+    entries, stats = select(cards, 1, 12, practice=practice)
     plan = build_plan(str(cards_path), cards, entries, stats, 1, 12)
     plan_path = out / "review_plan.json"
     plan_path.write_text(json.dumps(plan, indent=2) + "\n")
@@ -861,28 +943,60 @@ def stage_gates(cards_path: Path, out: Path) -> dict:
     roi_path.write_text(roi_text)
     split_cards, restatements = _roi_risks(roi_text)
     media_risks = audit_cards(cards, out)
+    # The card budget is a concept-deck policy: a declared cap plus an explicit
+    # `Over-ceiling:` reason for a deliberate exception. The type-aware KC
+    # budget is a second cap. Practice decks skip both; the build enforces both
+    # for concept decks.
     ceiling = None
+    ceiling_justified = False
     scope_text = _scope_text(out)
-    match = re.search(r"(?mi)^\s*(?:[-*+]\s*)?Ceiling\s*[:~-]?\s*(\d+)", scope_text)
+    match = re.search(
+        r"(?mi)^\s*(?:[-*+]\s*)?(?:\*\*)?Ceiling(?:\*\*)?\s*[:~-]?\s*"
+        r"(?:\*\*)?\s*(\d+)", scope_text)
     if match:
         ceiling = int(match.group(1))
-        if len(cards) > ceiling:
-            warns.append(f"deck has {len(cards)} cards, above its own "
-                         f"Ceiling {ceiling}; park or justify")
+        over = re.search(
+            r"(?mi)^\s*(?:[-*+]\s*)?(?:\*\*)?Over-ceiling(?:\*\*)?\s*:\s*"
+            r"(?:\*\*)?\s*(\S.*)$", scope_text)
+        ceiling_justified = bool(over and over.group(1).strip())
+        if not practice and len(cards) > ceiling and not ceiling_justified:
+            warns.append(
+                f"deck has {len(cards)} cards, above its own Ceiling {ceiling}; "
+                f"cut {len(cards) - ceiling} or add "
+                "`Over-ceiling: <reason>` under Scope")
+    elif not practice:
+        warns.append("Scope has no `Ceiling: N`; set a card budget before building")
+    over_ceiling = bool(not practice and ceiling is not None and len(cards) > ceiling
+                        and not ceiling_justified)
+    over_kc_budget = bool(
+        not practice and kc_budget is not None
+        and (len(cards) > kc_budget
+             or (ceiling is not None and ceiling > kc_budget)))
+    if not practice and kc_budget is not None and ceiling is not None and ceiling > kc_budget:
+        errs.append(f"Ceiling {ceiling} is above the type-aware KC budget "
+                    f"{kc_budget} for {kc_total} KCs; lower it or split the KC map.")
+    budget = {"cards": len(cards), "ceiling": ceiling,
+              "over_ceiling": over_ceiling, "justified": ceiling_justified,
+              "kc_total": kc_total, "kc_budget": kc_budget,
+              "over_kc_budget": over_kc_budget, "practice": practice}
     figures = _extracted_figures(out)
     if _intake_images(out) == "no" and figures:
         warns.append(f"{figures} figure(s) extracted but intake says images: no; "
                      "confirm the caller opted out, or turn images on")
-    review = _ensure_review_actions(out, cards, plan, cards_path)
+    review = _ensure_review_actions(out, cards, cards_path)
     packet_path = write_review_packet(out, cards, plan, ledger_text)
-    kc_map, _, _, _ = parse_kc_map(ledger_text or "")
+    packet_sha = hashlib.sha256(packet_path.read_bytes()).hexdigest()
     kc_counts = Counter(str(c.get("kc") or "") for c in cards)
     kc_single = sum(1 for kc_id in kc_map if kc_counts.get(kc_id, 0) == 1)
+    shape = kc_shape(cards, kc_map)
+    warn_categories = dict(Counter(_warn_category(w) for w in warns))
     layers = Counter(str(c.get("layer") or "?") for c in cards)
     strata = Counter(str(c.get("stratum") or "unspecified") for c in cards)
     gates_path = out / "gates.json"
     gates_path.write_text(json.dumps(
-        {"cards": len(cards), "errors": errs, "warnings": warns, "info": info},
+        {"cards": len(cards), "errors": errs, "warnings": warns, "info": info,
+         "budget": budget, "warn_categories": warn_categories,
+         "kc_shape": shape, "review_packet_sha": packet_sha},
         indent=2) + "\n")
 
     return {"cards": len(cards), "errors": len(errs), "warnings": len(warns),
@@ -893,8 +1007,10 @@ def stage_gates(cards_path: Path, out: Path) -> dict:
             "media_risks": media_risks, "review": review,
             "kc_total": len(kc_map),
             "kc_linked": sum(1 for c in cards if c.get("kc")),
-            "kc_single": kc_single,
-            "ceiling": ceiling,
+            "kc_single": kc_single, "kc_shape": shape,
+            "kc_types": type_baseline, "kc_claims": claim_baseline,
+            "warn_categories": warn_categories, "packet_sha": packet_sha,
+            "budget": budget, "practice": practice,
             "cards_sig": cards_sig, "small_change_streak": small_change_streak,
             "loop": loop,
             "layers": dict(layers), "strata": dict(strata)}
@@ -903,13 +1019,21 @@ def stage_gates(cards_path: Path, out: Path) -> dict:
 def stage_build(cards_path: Path, out: Path, deck_name: str, apkg: Path | None,
                 media: bool, media_root: str | None,
                 merge_existing: str | None = None) -> dict:
-    """Build and validate the package, publishing it only after validation passes."""
+    """Build and validate the package, publishing it only after validation passes.
+
+    The card and KC budgets are pipeline policies, enforced by `pipeline.main`
+    before this function is called. This lower-level builder does not read Scope
+    or the KC map.
+    """
     target = apkg or (out / "deck.apkg")
     # Build beside the destination so a failed validation can never leave a bad
     # deliverable in the caller's cwd.
     tmp = target.with_name(f".{target.name}.tmp-{os.getpid()}")
+    practice = _intake_goal(out) == "practice"
     cmd = [sys.executable, str(Path(__file__).with_name("build_apkg.py")),
            str(cards_path), str(tmp), "--deck-name", deck_name]
+    if practice:
+        cmd += ["--practice"]
     if media:
         cmd += ["--media", "--media-root", str(media_root or cards_path.parent)]
     for name in ("kcs.md", "authoring_ledger.md"):
@@ -1085,6 +1209,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.gates_only and not args.cards:
         print("pipeline.py: --gates-only requires --cards", file=sys.stderr)
         return 2
+    if args.sources and not args.gates_only:
+        deck_inputs = [s for s in args.sources if str(s).lower().endswith(".apkg")]
+        if deck_inputs:
+            print("pipeline.py: --sources is for documents/media, not deck files "
+                  f"({', '.join(deck_inputs)}). Normalize a referenced .apkg as a "
+                  "deck input: pass --merge-existing at build, or use revision.py "
+                  "for a live deck. Never unzip it.", file=sys.stderr)
+            return 2
     if not args.gates_only and not args.sources and not args.cards:
         print("pipeline.py: pass --sources to extract, or --cards to gate an existing "
               "deck (or --gates-only with --cards)", file=sys.stderr)
@@ -1147,28 +1279,48 @@ def main(argv: list[str] | None = None) -> int:
     g = None
     if args.cards:
         _mark(out, "gates", "running")
-        g = stage_gates(Path(args.cards), out)
+        try:
+            g = stage_gates(Path(args.cards), out)
+        except ValueError as exc:
+            print(f"pipeline.py: {exc}", file=sys.stderr)
+            return 2
         _mark(out, "gates", "done", cards=g["cards"], errors=g["errors"],
               warnings=g["warnings"], media_risks=len(g["media_risks"]),
               roi_split=len(g["roi_split"]), cards_sig=g["cards_sig"],
-              small_change_streak=g["small_change_streak"])
+              small_change_streak=g["small_change_streak"],
+              kc_types=g["kc_types"], kc_claims=g["kc_claims"])
         lines.append(f"gates      {g['cards']} card(s): {g['errors']} error(s), "
                      f"{g['warnings']} warning(s)")
         if g["loop"]:
             lines.append(f"loop       {g['loop']}")
         _gate_lines(g["errs"], "error", 12, lines)
         _gate_lines(g["warns"], "warn", 8, lines)
+        if g["warnings"]:
+            mix = ", ".join(f"{name} {count}" for name, count in
+                            sorted(g["warn_categories"].items()))
+            lines.append(f"warn-mix  {mix}")
         lines.append(f"gates-json {_short(g['gates'], root)}")
         lines.append(f"triage     {g['selected']} of {g['total']} selected -> "
                      f"{_short(g['plan'], root)}")
         lines.append(f"roi        {_short(g['roi'], root)}")
         lines.append(f"packet     {_short(g['packet'], root)}")
+        lines.append(f"packet-sha {g['packet_sha'][:16]}")
         shape = " | ".join(f"{name} {g['layers'].get(name, 0)}"
                             for name in ("L1", "L2", "L3", "Procedure"))
         lines.append(f"shape      {shape}")
         strata = ", ".join(f"{name} {count}" for name, count in
                            sorted(g["strata"].items(), key=lambda x: (-x[1], x[0])))
         lines.append(f"strata     {strata or 'none'}")
+        kc_cap = g["budget"]["kc_budget"]
+        practice = g["budget"]["practice"]
+        ceiling_display = (g['budget']['ceiling']
+                           if g['budget']['ceiling'] is not None else 'unset')
+        if practice and g['budget']['ceiling'] is not None:
+            ceiling_display = f"{ceiling_display} examples"
+        kc_cap_display = "n/a (practice)" if practice else (
+            kc_cap if kc_cap is not None else "n/a")
+        lines.append(f"budget     {g['cards']} cards / ceiling "
+                     f"{ceiling_display} / KC cap {kc_cap_display}")
         if g["roi_split"]:
             shown = ", ".join(str(card) for card in g["roi_split"][:8])
             lines.append(f"roi-split  {len(g['roi_split'])} candidate(s) (report only): {shown}")
@@ -1181,6 +1333,13 @@ def main(argv: list[str] | None = None) -> int:
         if g["kc_total"]:
             lines.append(f"kc         {g['kc_linked']}/{g['cards']} card(s) linked "
                          f"to {g['kc_total']} KC(s), {g['kc_single']} single-card")
+            shape = g["kc_shape"]
+            type_mix = ", ".join(f"{name} {count}" for name, count in
+                                 shape["types"].items()) or "none"
+            lines.append(f"kc-shape   {shape['two_card_kcs']}/{shape['kcs']} KCs at "
+                         f"2 cards; types {type_mix}"
+                         + (" (all-2/budget-2: review for padding)"
+                            if shape["all_two"] and shape["all_budget_two"] else ""))
         rv = g["review"]
         if rv["required"]:
             lines.append(f"review     {rv['state']} -> {_short(rv['path'], root)}")
@@ -1188,7 +1347,14 @@ def main(argv: list[str] | None = None) -> int:
         else:
             lines.append("review     not run")
             review = "review not run"
-        if g["errors"] or g["media_risks"] or (rv["required"] and rv["state"] != "resolved"):
+        draft = args.allow_missing_artifacts
+        budget_block = (not draft and not g["budget"]["practice"]
+                        and (g["budget"]["over_ceiling"]
+                             or g["budget"]["ceiling"] is None
+                             or g["budget"]["over_kc_budget"]))
+        review_block = (not draft and rv["required"]
+                        and rv["state"] != "resolved")
+        if g["errors"] or g["media_risks"] or budget_block or review_block:
             state = "BLOCKED"
         elif g["warnings"]:
             state = "READY WITH WARNINGS"
@@ -1227,13 +1393,42 @@ def main(argv: list[str] | None = None) -> int:
                     and not (out / "review_done").is_file()
                     and not _feedback_paths(out)):
                 print("pipeline.py: refusing --build: the review page was not opened. "
-                      "Open it, or set `review: no review` in intake.md for an "
-                      "explicit no-human run.", file=sys.stderr)
+                      "Start the review server and ask the caller to review. Do not "
+                      "set `review: no review` yourself on a first generation; only "
+                      "the caller can decline.", file=sys.stderr)
+                return 1
+            if not args.allow_missing_artifacts and g["budget"]["over_kc_budget"]:
+                kc_budget = g["budget"]["kc_budget"]
+                ceiling = g["budget"]["ceiling"]
+                if kc_budget is not None and g["cards"] > kc_budget:
+                    print(f"pipeline.py: refusing --build: {g['cards']} cards "
+                          f"exceed the type-aware KC budget {kc_budget} for "
+                          f"{g['budget']['kc_total']} KCs. Park/merge cards or "
+                          "split the KC map.", file=sys.stderr)
+                else:
+                    print(f"pipeline.py: refusing --build: Ceiling {ceiling} is "
+                          f"above the type-aware KC budget {kc_budget} for "
+                          f"{g['budget']['kc_total']} KCs. Lower the Ceiling or "
+                          "split the KC map.", file=sys.stderr)
                 return 1
             if g["errors"]:
                 print("pipeline.py: refusing --build while validation errors remain",
                       file=sys.stderr)
                 return 1
+            if not args.allow_missing_artifacts and not g["budget"]["practice"]:
+                if g["budget"]["ceiling"] is None:
+                    print("pipeline.py: refusing --build: Scope has no "
+                          "`Ceiling: N`. Set a card budget in intake.md § Scope, "
+                          "or pass --allow-missing-artifacts for a draft.",
+                          file=sys.stderr)
+                    return 2
+                if g["budget"]["over_ceiling"]:
+                    cut = g["cards"] - int(g["budget"]["ceiling"])
+                    print(f"pipeline.py: refusing --build: {g['cards']} cards, "
+                          f"above Ceiling {g['budget']['ceiling']}. Cut {cut}, or "
+                          "add `Over-ceiling: <reason>` under Scope.",
+                          file=sys.stderr)
+                    return 1
             target = (Path(args.out_apkg) if args.out_apkg else
                       Path.cwd() / f"{Path(args.cards).stem}.apkg")
             _mark(out, "build", "running", target=str(target))

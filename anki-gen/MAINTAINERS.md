@@ -86,11 +86,19 @@ These were removed or rejected because they added surface without reliability:
 - the 16-stage table and persona branching
 - five authoring paths; `cards.jsonl` is the one
 - the per-card `authoring_ledger.md`
-- the hard "2+ cards per KC" rule and the anchor exception
+- an unscoped "2+ cards per KC" rule or an anchor exception; the family budget is targeted instead
+- the count-based single-card KC warning; it produced filler. Budget-2 families now error on a single
+  card; budget-1 families may stay single
+- a multi-question intake battery; infer the default and ask at most one question only for a material fork
+- a scalar difficulty score or a fixed cards-per-topic cap
 - default `NOT CERTIFIED` plus warning-chasing
 - diagnosis commands in the runbook
 - literal `<br>` in `cards.jsonl` and plaintext `P_0`
 - a second adversarial pass after a formatting-only change
+- a separate debloat pass after the review rewrite; review, adversarial, and debloat share one write
+- a self-declared `review: no review` on a first generation; only the caller can decline
+- unzipping `.apkg` or inspecting the live DB in a new-deck run
+- auto-ignoring referenced decks; normalize the path/name and merge, revise, or ignore per the prompt
 - editing the live skill during a deck run
 - `--deep` and a second soft-duplicate path in the validator; the ROI report owns candidates
 - hidden `KC`/`Requires` note fields; prerequisite order lives in the build, not the schema
@@ -134,23 +142,32 @@ This table is the ownership map, not a second rule list.
 | Source-grounded or `derived` | `card-writing.md` § provenance | `validate_cards` source + KC evidence |
 | One retrieval decision | `card-writing.md` § recallability | `validate_cards` / review |
 | Unambiguous cue, no leak | `card-writing.md` § recallability | `validate_cards` tag leak / review |
-| Production, not recognition | `card-writing.md` § recallability | `validate_cards` computation + yes/no front |
+| Production, not recognition (concept) | `card-writing.md` § recallability | `validate_cards` concept layer |
 | Conditions, units, symbols | `card-writing.md` § symbols | glossary warning / review |
 | Near-miss discrimination | `card-writing.md` | review / adversarial review |
 | Answer first, then why | `card-writing.md` § Backs answer, then explain | `validate_cards` proxy / review |
 | Self-contained front | `card-writing.md` § fronts | `validate_cards` front-image warning / review |
 | Media bar | `authoring.md`, `video.md` | `media_index` risk audit + review |
 | KCs and fields | `authoring.md` | `validate_cards` KC checks |
+| Same-decision surplus | `card-writing.md` § retrieval angles | `validate_cards` same-decision pairs; triage |
+| Cloze answer leak | `card-writing.md` § cloze | `validate_cards` cloze-leak check |
+| Card budget | `authoring.md` § KCs, `SKILL.md` | concept ceiling + type-aware KC budget; type-change guard; KC shape; practice n/a |
+| Review handoff | `SKILL.md`, `review.md` | server/packet before review; human+adversarial may parallel; fresh pass after scope/KC/priority/card-set changes; caller-only no-review |
 | Soft redundancy / duplicates | `card-writing.md` § uniqueness | `roi_report.py` candidates; debloat decides |
+| Review/debloat vocabulary | `review.md`, `prompts.md` | one action vocabulary; one post-review write |
 | Prerequisite order | `authoring.md` § KCs | `build_apkg.py --kcs` depth sort |
 | Review rescope | `review.md` | `review_actions.json` build gate |
 | Build/import | `pipeline.py`, `validate_apkg.py` | build + real import |
 | Cleanup | `SKILL.md` | `smoke.sh` no-litter |
 
-The KC model is scale-free: a KC is a concept, not a card. Single-card KCs are allowed when
-the card is a complete high-value decision and the `why` makes the value case. A single-card
-`concept`/`mechanism` warns; a 1:1 map warns; exact duplicate claims are errors. The gate does
-not force filler cards; the review judges value.
+The KC model is scale-free: a KC is a concept, not a card. Concept `kcs.md` requires `type`;
+budget-2 families (`concept`, `mechanism`, `condition`, `procedure`, `derivation`) error on a
+single card, while budget-1 families (anchor, boundary, fact, formula, definition, representation,
+schema, integration, error, metacognition) may stay single when `why` is a value case. More than
+half fact/formula/definition KCs across topics is a fact index error. The budget derives from
+type; there is no magic cap. A type change with an unchanged claim is an error, and an
+all-budget-2/2-cards-per-KC map is surfaced as a review signal. Practice `kcs.md` is structural,
+`type` optional, no KC cap. Exact duplicate claims are errors; the gate never forces filler.
 
 ## Change discipline and complexity budget
 

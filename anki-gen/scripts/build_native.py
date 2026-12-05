@@ -276,9 +276,10 @@ def build_with_anki(cards: list[Card], out_path: str, deck_name: str,
             if c.get("cloze"):
                 check_cloze_braces(c["front"])
                 note = col.new_note(cloze_nt)
-                note["Text"] = to_html(c["front"]) + "".join(front_imgs)
-                note["Extra"] = with_source(to_html(c["back"]) + "".join(back_imgs),
-                                            src, src_url)
+                note["Text"] = to_html(c["front"], auto_display=False) + "".join(front_imgs)
+                note["Extra"] = with_source(
+                    to_html(c["back"], auto_display=False) + "".join(back_imgs),
+                    src, src_url)
                 note["Layer"], note["Topic"] = c["layer"], c["topic"]
                 note["Media"] = media_field
                 cloze_notes += 1

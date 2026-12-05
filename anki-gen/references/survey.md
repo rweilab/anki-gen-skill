@@ -4,7 +4,11 @@
 
 The user is told **which material will be used, and why, before any cards exist.** Never start
 extracting on the strength of a directory name. If the caller already named the deck and the
-sources, proceed and state assumptions; stop only when scope is genuinely ambiguous. Report:
+sources, proceed and state assumptions; stop only when scope is genuinely ambiguous. **Infer by
+default.** A broad request uses high-yield unless the caller says **exhaustive/all/no omissions**;
+"comprehensive" does not force a question. Concept is the default profile; use practice when the
+prompt says practice/MCQ/drill. Ask at most **one** question only when two materially different
+decks are possible and the prompt cannot choose; never a multi-question battery. Report:
 
 | State | Why it earns a line |
 |---|---|
@@ -18,13 +22,19 @@ sources, proceed and state assumptions; stop only when scope is genuinely ambigu
 conflicting answer keys, scan with no text layer, video URL/playlist — and say what you will do
 about it. PPTX is read as text/notes/embedded images; vector slides are cited, not rendered.
 
-**Video or local media.** If the request contains a YouTube video/playlist or a local recording:
-for local media, confirm the file/directory, title, language, and whether sidecar captions exist; skip the playlist/range questions.
+**Past Anki decks are user inputs, not noise.** Normalize each deck reference to an absolute path
+and deck name, record it under `decks` in `intake.md`, and route it: merge an `.apkg` with
+`--merge-existing` at build, revise a live deck with `revision.py`, or ignore only when the caller
+asks. Never unzip or inspect `.apkg`. Ask one route question only if merge/revision/ignore is
+genuinely ambiguous.
+
+**Video or local media.** If the request contains a YouTube video/playlist or a local recording,
+infer title, language, and playlist range from the prompt/metadata; ask only when a missing or
+ambiguous file/range would change the deck. Images default on for diagram-bearing video.
 - report title/channel/duration and whether captions are manual or auto;
-- ask **whole playlist or videos x–z**;
-- ask **pull still frames when the video shows a diagram?** yes/no (automatic
-  scoring; ambiguous frames may be confirmed with image-vision; the main model
-  does not read frames unless the bounded fallback conditions in `SKILL.md` hold);
+- a playlist defaults to the whole playlist; ask for x–z only if the prompt names it or scope is unclear;
+- no separate "pull frames?" question: use the source/image default, with the bounded
+  image-vision fallback from `SKILL.md`;
 - if the caller supplied a URL, extract it first; search only around a missing/incomplete source;
 - if the user gave a description rather than a URL, use it as the seed for **one** bounded search,
   prefer the official channel/playlist/course page, and record the URL and why in `intake.md`;
@@ -34,7 +44,7 @@ for local media, confirm the file/directory, title, language, and whether sideca
   official companion article/slides search; register it as a source, do not auto-attach its images;
 - if the recording is audio-only and the caller asked for diagrams, say so: audio-only files cannot
   supply frames; use PDF figures or skip the image request;
-- YouTube: no Whisper; if no captions exist, skip that video and say so.
+- YouTube: no Whisper; a caption-less or rate-limited video is still registered and frame-scanned. Mark it and report the limitation; do not invent timestamps.
 - Local: sidecar captions first; otherwise faster-whisper or whisper.cpp locally.
   No cloud upload. The whisper.cpp model downloads on first use.
 
@@ -45,20 +55,22 @@ and review steps read this instead of re-asking:
 # Intake
 - deck: <caller's deck name>
 - learner: beginner | power
-- goal: recall | reasoning | problem-solving
+- goal: concept | practice (default concept)
 - minutes/day: <number, or unknown>
 - calibration: cold | attended | strong
 - reference: none | given | memorized
 - sources: <chosen files/videos/playlists>
+- decks: none | <path(s)> (merge | revision | ignore)
 - video: none | <url> | playlist | items x-z
 - images: yes | no
-- review: default | no review (free-text note allowed)
+- review: default | no review (caller's explicit instruction only)
 - assumed: <one line per assumption>
 ```
 
-These are prose context, not parser fields. `goal`/`minutes/day` inform the scope gate/report;
-`calibration`/`reference` prevent guessing. Images default on; off only for confirmed text-only or
-explicit no; silence is not opt-out.
+These are prose context, not parser fields. `goal` selects the deck profile: `practice` runs the
+base gate layer and uses `Ceiling` as an example/decision count, not a card cap; anything else is
+concept. `minutes/day` informs scope; `calibration`/`reference` prevent guessing. Images default on;
+off only for confirmed text-only or explicit no; silence is not opt-out.
 
 **Read the course’s learner context.** For a long `STUDY-LOG.md`, read the header and calibration
 only, not the whole file. `AGENTS.md`/`CLAUDE.md`/`README`/notes-to-self are cheap sources of
@@ -67,7 +79,7 @@ scope/scaffolding changes, or say none were found.
 
 ## Extraction
 
-Use **one synchronous** `pipeline.py --sources <...> --out .anki-gen-temp/<topic>` call with all
+Use **one synchronous** `pipeline.py --sources <...> --out "$WORK"` call with all
 chosen files and media. Directories split by type, so a PDF beside a recording is not skipped; never
 start a second background extractor. Single-source diagnosis: `extract_pdf.py`; `--date-filter`
 limits directories. PPTX text/notes/images parse without Office.
@@ -87,15 +99,20 @@ diagnosis path.
 with what exists”, or `audit_web: true`). Modal outcome: generate your own; a real Callister deck
 scored 58/100. It pays only when a good deck already exists.
 
-**Deck naming is the caller's.** Ask for it here too, suggesting a shape:
-`SCHOOL::CIRCUITS::TOPIC`. Their answer is the name, flat included; `--deck-name` is
-required at build. Impose no convention. A silent `"Default"` fallback once let a valid deck land
-somewhere nobody finds. A `::` nests; Anki matches deck names case-insensitively.
+**Deck naming is the caller's.** Infer it from the prompt and folder; suggest a shape only when
+no name is present: `SCHOOL::CIRCUITS::TOPIC`. Their wording is the name, flat included;
+`--deck-name` is required at build. Impose no convention. A silent `"Default"` fallback once let a
+valid deck land somewhere nobody finds. A `::` nests; Anki matches deck names case-insensitively.
 
 **If the caller already named the deck and the sources, proceed.** State assumptions in the
-report; do not add a blocking question. Stop and wait only when scope is genuinely ambiguous: no
-topic or source named, or a real choice between source sets. The survey's value is that the
-sources are right, which the caller corrects from the report as cheaply as from a question.
+report; do not add a blocking question. Stop only when two materially different source sets or
+profiles are possible and the prompt gives no default. The survey's value is that the sources are
+right, which the caller corrects from the report as cheaply as from a question.
+
+Default inferences: high-yield depth; concept profile; first-half/current-exam scope from the deck
+name and prompt; images on when the sources contain figures; referenced decks normalized to
+merge/revision/ignore unless the prompt says otherwise. The one question, if any, bundles the
+remaining choice (do not ask range, depth, profile, and past decks separately).
 **Why this is a gate, not a summary:** coverage is decided here, by which sources get used — a
 deck built from the wrong two lectures is not something better cards can repair later.
 

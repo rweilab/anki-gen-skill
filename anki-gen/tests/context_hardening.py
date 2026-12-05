@@ -47,9 +47,10 @@ def main() -> int:
         work = td / "work"
         work.mkdir()
         (work / "intake.md").write_text("# Intake\n\nLearner: second year.\n")
-        (work / "scope_gate.md").write_text("# Scope\n\nFormula sheet given.\n")
-        (work / "authoring_ledger.md").write_text(
-            "# Ledger\n\n1. heap_4 vs heap_2 — why — Lec 4 p.2\n")
+        (work / "kcs.md").write_text(
+            "# KCs\n\n| kc | claim | why | requires | evidence_quote | source |\n"
+            "|---|---|---|---|---|---|\n"
+            "| heap.classes | Heap classes bound fragmentation. | Reused by memory questions | — | derived | derived |\n")
         cards = [
             {"front": "Why does heap_4 bound fragmentation?",
              "back": "It keeps one free list per size class. **Why:** allocation is constant time.",
@@ -131,8 +132,7 @@ def main() -> int:
                      "preferences.json", "decisions.md", "future_work.md",
                      "cards.jsonl", "anki_state.jsonl", "sources.jsonl",
                      "source_excerpts.jsonl", "media_candidates.jsonl",
-                     "thumbnails", "evidence/intake.md",
-                     "evidence/scope_gate.md", "evidence/authoring_ledger.md"):
+                     "thumbnails", "evidence/intake.md", "evidence/kcs.md"):
             assert (dossier / name).exists(), name
         manifest = json.loads((dossier / "manifest.json").read_text())
         assert manifest["format"] == "anki-gen.deck-dossier"
@@ -236,7 +236,7 @@ def main() -> int:
         many = td / "many"
         many.mkdir()
         (many / "cards.jsonl").write_text((work / "cards.jsonl").read_text())
-        for name in ("intake.md", "scope_gate.md", "authoring_ledger.md"):
+        for name in ("intake.md", "kcs.md"):
             (many / name).write_text((work / name).read_text())
         figs = []
         for i in range(12):

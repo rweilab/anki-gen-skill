@@ -49,10 +49,31 @@ def main() -> int:
         card("The three primary colors are {{c1::red}}, {{c2::green}}, and {{c3::blue}}.",
              "Additive mixing uses red, green, and blue. **Why:** the eye has three cone types.",
              layer="L1", cloze=True, source="derived"),
+        # Same answer, different cue: two decisions, not surplus. The new
+        # same-decision gate must not merge these.
+        card("How does a stack return its items?",
+             "It returns the most recently pushed item first. **Why:** the top is the only accessible end.",
+             kc="ds.stack", stratum="concept"),
+        card("Why does a stack return the newest item first?",
+             "It returns the most recently pushed item first. **Why:** the top is the only accessible end.",
+             kc="ds.stack", stratum="concept"),
     ]
     errors, warnings, info = check_cards(cards)
     assert not errors, errors
     assert not warnings, warnings
+    # A numbered answer is an answer block, not the marker "1.". Two different
+    # procedures must stay clean; the same-decision gate compares the whole block.
+    list_pair = [
+        card("What are the steps for a separable ODE?",
+             "1. Separate variables.\n2. Integrate both sides.\n"
+             "3. Apply the initial condition.",
+             kc="ode.methods", stratum="procedure"),
+        card("What are the steps for a linear ODE?",
+             "1. Find the integrating factor.\n2. Multiply both sides.\n3. Integrate.",
+             kc="ode.methods", stratum="procedure"),
+    ]
+    errors, warnings, _ = check_cards(list_pair)
+    assert not errors and not warnings, (errors, warnings)
     # Soft duplicates are candidates in the ROI report, not validator warnings;
     # deliberate contrasts may appear there and the debloat pass decides.
     print("ok    legitimate contrast/reciprocal/glossary cards stay clean by default")

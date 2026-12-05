@@ -3,8 +3,28 @@
 ## Rendering: what Anki actually supports
 
 **Math goes through Anki's bundled MathJax, using `\( ... \)` inline and `\[ ... \]` display.** The
-`$...$` / `$$...$$` form is **not enabled by default** and renders literally. Always write `$...$`
-in cards.jsonl; the builder converts to Anki's delimiters.
+`$...$` / `$$...$$` form is **not enabled by default** and renders literally. Write `$...$` and
+`$$...$$` in cards.jsonl; the builder converts to Anki's delimiters.
+
+A source line containing **only math** is automatically promoted to a centered display block, so
+`$V=\frac{1}{4\pi\epsilon_0}\frac{q}{r}$` on its own line is readable even without `$$`. Use
+explicit `$$...$$` when you want to force display inside a larger field. In display math the
+renderer promotes `\tfrac` to `\dfrac`; inline math keeps its inline size.
+
+For multi-step work, use `\begin{aligned}` and explicit `\\` breaks:
+
+```latex
+$$
+\begin{aligned}
+V &= \frac{1}{4\pi\epsilon_0}\frac{q}{r}, \\
+E &= -\frac{dV}{dr}.
+\end{aligned}
+$$
+```
+
+A compact inline formula is fine (`$F=ma$`), but complex inline math — fractions/division,
+integrals, sums, limits, `\begin`, `\left`, or a long expression — gets a warning. Put it in its
+own display block or simplify it. The warning is not a gate, but the final report must name it.
 
 **Subscripts and superscripts are MathJax, not underscores.** Write `$P_{0}$`, `$v_{0y}$`,
 `$A_{1}$`; use `\text{}` for descriptive words: `$\rho_{\text{oil}}$`, `$V_{\text{disp}}$`.

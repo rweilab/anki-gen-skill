@@ -51,7 +51,9 @@ documentation.
   is a failed handoff.
 - **Every behavior, script, schema, reference, packaging, or install change gets a changelog
   entry under the section matching `VERSION`. Do not bump `VERSION` or create a new version
-  unless the user explicitly says so.** Do not leave a change only in code or docs.
+  unless the user explicitly says so. Do not leave a change only in code or docs.**
+- **Changelog format:** one line per bullet; every version section is dated
+  `## vX.Y[.Z] — YYYY-MM-DD — Title`. `changelog_check.py` enforces both.
 - **Run `bash scripts/smoke.sh --fast` for behavior, script, schema, packaging, or test changes
   while iterating; run full `bash scripts/smoke.sh` before handoff.** The fast path includes the
   changelog/version check, package/shipping check, negative fixtures, golden deck, sabotage

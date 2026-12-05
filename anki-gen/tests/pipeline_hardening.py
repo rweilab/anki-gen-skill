@@ -2,6 +2,7 @@
 """Pipeline local-media and build/validate checks, offline."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -34,6 +35,13 @@ def main() -> int:
         assert r.returncode == 0, r.stderr
         media.with_suffix(".vtt").write_text(
             "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nLocal pipeline sentence.\n")
+
+        deck_input = td / "referenced.apkg"
+        deck_input.write_bytes(b"not really an apkg")
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--sources", str(deck_input), "--out", str(td / "deck-input")], td)
+        assert r.returncode == 2 and "deck input" in r.stderr, (r.stdout, r.stderr)
+        print("ok    pipeline rejects deck files as extraction sources")
 
         work = td / "work"
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
@@ -186,6 +194,7 @@ def main() -> int:
         gates.mkdir(parents=True)
         for name in ("intake.md", "scope_gate.md", "authoring_ledger.md"):
             (gates / name).write_text("evidence\n")
+        (gates / "scope_gate.md").write_text("evidence\n\nCeiling: 10\n")
         (gates / "intake.md").write_text("evidence\n\n- review: no review\n")
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
                  "--cards", str(cards), "--out", str(gates),
@@ -212,6 +221,7 @@ def main() -> int:
         unreviewed.mkdir()
         for name in ("scope_gate.md", "authoring_ledger.md"):
             (unreviewed / name).write_text("evidence\n")
+        (unreviewed / "scope_gate.md").write_text("evidence\n\nCeiling: 10\n")
         (unreviewed / "intake.md").write_text("evidence\n\n- review: default\n")
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
                  "--cards", str(cards), "--out", str(unreviewed),
@@ -219,6 +229,8 @@ def main() -> int:
                  "--out-apkg", str(td / "unreviewed.apkg")], td)
         assert r.returncode != 0 and "review page was not opened" in r.stderr, (
             r.stdout, r.stderr)
+        assert "ask the caller" in r.stderr, r.stderr
+        assert "or set `review: no review`" not in r.stderr, r.stderr
         print("ok    pipeline refuses an unreviewed default build")
         bad = td / "bad.jsonl"
         bad.write_text(json.dumps({
@@ -309,6 +321,7 @@ def main() -> int:
         review_cards.write_text("".join(json.dumps(x) + "\n" for x in review_rows))
         for name in ("intake.md", "scope_gate.md", "authoring_ledger.md"):
             (review_work / name).write_text("evidence\n")
+        (review_work / "scope_gate.md").write_text("evidence\n\nCeiling: 10\n")
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
                  "--cards", str(review_cards), "--out", str(review_work),
                  "--gates-only"], td)
@@ -379,6 +392,7 @@ def main() -> int:
         legacy_cards.write_text(json.dumps(review_rows[0]) + "\n")
         for name in ("intake.md", "scope_gate.md", "authoring_ledger.md"):
             (legacy_work / name).write_text("evidence\n")
+        (legacy_work / "scope_gate.md").write_text("evidence\n\nCeiling: 10\n")
         (legacy_work / "review_feedback.jsonl").write_text(json.dumps(
             {"n": 1, "hash": card_hash(review_rows[0]), "score": 1,
              "comment": "Known material."}) + "\n")
@@ -405,6 +419,19 @@ def main() -> int:
         assert "front " in packet_text and "back " in packet_text, packet_text
         assert "sources.md" not in packet_text, packet_text
         print("ok    review feedback creates actions, packet, and shape line")
+        shape_work = td / "shape-work"
+        shape_work.mkdir()
+        feedback = shape_work / "review_feedback.jsonl"
+        feedback.write_text(json.dumps({"n": 1, "score": 1, "comment": "x"}) + "\n")
+        actions = {
+            "status": "resolved",
+            "feedback_sha": pipeline._feedback_sha(shape_work),
+            "score1": ["not-an-object"],
+            "score5": [],
+        }
+        (shape_work / "review_actions.json").write_text(json.dumps(actions))
+        assert pipeline.review_actions_state(shape_work)["state"] == "invalid"
+        print("ok    malformed review_actions.json is a clean invalid state")
 
         mixed = td / "mixed"
         mixed.mkdir()
@@ -440,7 +467,7 @@ def main() -> int:
 
 | kc | type | claim | why | requires | evidence_quote | source |
 |---|---|---|---|---|---|---|
-| thermo.control_volume | concept | A control volume is fixed. | Reused by every balance | — | A control volume is fixed. | Lec 1 p.1 |
+| thermo.control_volume | anchor | A control volume is fixed. | Reused by every balance | — | A control volume is fixed. | Lec 1 p.1 |
 | thermo.steady_flow | procedure | Apply the steady-flow equation. | One-card method choice | thermo.control_volume | Apply the steady-flow equation. | Lec 1 p.2 |
 """)
         (kc_work / "sources.md").write_text(
@@ -454,7 +481,7 @@ def main() -> int:
         print("ok    pipeline gates link cards to the KC map and source quotes")
         ceiling_work = td / "ceiling-work"
         ceiling_work.mkdir()
-        (ceiling_work / "scope_gate.md").write_text("Ceiling: 2\n")
+        (ceiling_work / "scope_gate.md").write_text("**Ceiling: 2**\n")
         (ceiling_work / "kcs.md").write_text((kc_work / "kcs.md").read_text())
         (ceiling_work / "sources.md").write_text((kc_work / "sources.md").read_text())
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
@@ -462,13 +489,18 @@ def main() -> int:
                  "--gates-only"], td)
         assert r.returncode == 0, (r.stdout, r.stderr)
         assert "above its own Ceiling 2" in r.stdout, r.stdout
-        assert any("Ceiling 2" in w for w in json.loads(
-            (ceiling_work / "gates.json").read_text())["warnings"]), r.stdout
+        ceiling_gates = json.loads((ceiling_work / "gates.json").read_text())
+        assert ceiling_gates["budget"] == {
+            "cards": 3, "ceiling": 2, "over_ceiling": True,
+            "justified": False, "kc_total": 2, "kc_budget": 3,
+            "over_kc_budget": False, "practice": False}, ceiling_gates["budget"]
+        assert "budget     3 cards / ceiling 2 / KC cap 3" in r.stdout, r.stdout
+        assert "BLOCKED" in r.stdout, r.stdout
         print("ok    scope-gate ceiling warns without auto-cutting")
         intake_scope_work = td / "intake-scope-work"
         intake_scope_work.mkdir()
         (intake_scope_work / "intake.md").write_text(
-            "# Intake\n\n## Scope\n\n- Ceiling: 2\n")
+            "# Intake\n\n- review: no review\n\n## Scope\n\n- Ceiling: 2\n")
         (intake_scope_work / "kcs.md").write_text((kc_work / "kcs.md").read_text())
         (intake_scope_work / "sources.md").write_text(
             (kc_work / "sources.md").read_text())
@@ -477,8 +509,232 @@ def main() -> int:
                  "--gates-only"], td)
         assert r.returncode == 0, (r.stdout, r.stderr)
         assert "above its own Ceiling 2" in r.stdout, r.stdout
+        assert "budget     3 cards / ceiling 2" in r.stdout, r.stdout
+        assert "BLOCKED" in r.stdout, r.stdout
         assert (intake_scope_work / "review_packet.md").is_file(), r.stdout
-        print("ok    intake scope section replaces scope_gate.md")
+        draft_apkg = td / "draft-ceiling.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(kc_cards), "--out", str(intake_scope_work),
+                 "--gates-only", "--build", "--allow-missing-artifacts",
+                 "--deck-name", "LOCAL::TEST",
+                 "--out-apkg", str(draft_apkg)], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        assert draft_apkg.is_file(), r.stdout
+        assert "BLOCKED" not in r.stdout, r.stdout
+        over_apkg = td / "over-ceiling.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(kc_cards), "--out", str(intake_scope_work),
+                 "--gates-only", "--build", "--deck-name", "LOCAL::TEST",
+                 "--out-apkg", str(over_apkg)], td)
+        assert r.returncode != 0 and "above Ceiling 2" in r.stderr, (
+            r.stdout, r.stderr)
+        assert not over_apkg.exists(), r.stdout
+        (intake_scope_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n\n## Scope\n\n- Ceiling: 2\n"
+            "- **Over-ceiling: pilot deck**\n")
+        justified_apkg = td / "justified.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(kc_cards), "--out", str(intake_scope_work),
+                 "--gates-only", "--build", "--deck-name", "LOCAL::TEST",
+                 "--out-apkg", str(justified_apkg)], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        assert justified_apkg.is_file(), r.stdout
+        assert "BLOCKED" not in r.stdout, r.stdout
+        print("ok    over-ceiling refuses; draft and justification build")
+        no_ceiling_work = td / "no-ceiling-work"
+        no_ceiling_work.mkdir()
+        (no_ceiling_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n\n## Scope\n\nCards only.\n")
+        (no_ceiling_work / "kcs.md").write_text((kc_work / "kcs.md").read_text())
+        (no_ceiling_work / "sources.md").write_text(
+            (kc_work / "sources.md").read_text())
+        no_ceiling_apkg = td / "no-ceiling.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(kc_cards), "--out", str(no_ceiling_work),
+                 "--gates-only", "--build", "--deck-name", "LOCAL::TEST",
+                 "--out-apkg", str(no_ceiling_apkg)], td)
+        assert r.returncode != 0 and "Scope has no" in r.stderr, (
+            r.stdout, r.stderr)
+        assert not no_ceiling_apkg.exists(), r.stdout
+        draft_no_ceiling = td / "draft-no-ceiling.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(kc_cards), "--out", str(no_ceiling_work),
+                 "--gates-only", "--build", "--allow-missing-artifacts",
+                 "--deck-name", "LOCAL::TEST",
+                 "--out-apkg", str(draft_no_ceiling)], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        assert draft_no_ceiling.is_file(), r.stdout
+        assert "BLOCKED" not in r.stdout, r.stdout
+        assert "budget     3 cards / ceiling unset" in r.stdout, r.stdout
+        print("ok    missing ceiling refuses the build without a draft escape")
+        ratio_work = td / "ratio-work"
+        ratio_work.mkdir()
+        (ratio_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n\n## Scope\n\n- Ceiling: 3\n")
+        (ratio_work / "kcs.md").write_text(
+            "# KCs\n\n| kc | type | claim | why | requires | evidence_quote | source |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| thermo.control_volume | concept | A control volume is fixed. | "
+            "Reused by every balance | — | derived | derived |\n")
+        (ratio_work / "sources.md").write_text("A control volume is fixed.\n")
+        ratio_cards = td / "ratio-cards.jsonl"
+        ratio_rows = [
+            {"front": "What is a control volume?",
+             "back": "A fixed region. **Why:** mass flows through it.",
+             "layer": "L2", "topic": "Control Volumes", "source": "derived",
+             "kc": "thermo.control_volume", "stratum": "concept"},
+            {"front": "Why does a control volume help a balance?",
+             "back": "It fixes the region. **Why:** the boundary is the bookkeeping device.",
+             "layer": "L2", "topic": "Control Volumes", "source": "derived",
+             "kc": "thermo.control_volume", "stratum": "mechanism"},
+            {"front": "When does a control volume fail?",
+             "back": "When the boundary moves. **Why:** the balance must follow the region.",
+             "layer": "L3", "topic": "Control Volumes", "source": "derived",
+             "kc": "thermo.control_volume", "stratum": "boundary"},
+        ]
+        ratio_cards.write_text("".join(json.dumps(x) + "\n" for x in ratio_rows))
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(ratio_cards), "--out", str(ratio_work),
+                 "--gates-only"], td)
+        assert r.returncode != 0 and "type-aware budget" in r.stdout, (
+            r.stdout, r.stderr)
+        ratio_gates = json.loads((ratio_work / "gates.json").read_text())
+        assert ratio_gates["budget"]["kc_total"] == 1, ratio_gates["budget"]
+        assert ratio_gates["budget"]["kc_budget"] == 2, ratio_gates["budget"]
+        assert ratio_gates["budget"]["over_kc_budget"] is True, ratio_gates["budget"]
+        ratio_apkg = td / "ratio.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(ratio_cards), "--out", str(ratio_work),
+                 "--gates-only", "--build", "--deck-name", "RATIO::TEST",
+                 "--out-apkg", str(ratio_apkg)], td)
+        assert r.returncode != 0 and "type-aware KC budget" in r.stderr, (
+            r.stdout, r.stderr)
+        assert not ratio_apkg.exists(), r.stdout
+        print("ok    type-aware KC budget blocks a deck that is too large")
+
+        practice_work = td / "practice-work"
+        practice_work.mkdir()
+        (practice_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n- goal: practice\n\n"
+            "## Scope\n\n- Ceiling: 1\n")
+        (practice_work / "kcs.md").write_text(
+            "# KCs\n\n| kc | claim | why | requires | evidence_quote | source |\n"
+            "|---|---|---|---|---|---|\n"
+            "| thermo.control_volume | A control volume is fixed. | "
+            "Reused by every balance | — | A control volume is fixed. | Lec 1 p.1 |\n")
+        (practice_work / "sources.md").write_text("A control volume is fixed.\n")
+        practice_cards = td / "practice-cards.jsonl"
+        practice_rows = [
+            {"front": "What is a control volume?",
+             "back": "See card 2 for the moving-boundary case.",
+             "layer": "L2", "topic": "Control Volumes", "source": "Lec 1 p.1",
+             "kc": "thermo.control_volume", "stratum": "concept"},
+            {"front": "When does a control volume fail?",
+             "back": "When its boundary moves. **Why:** the balance must follow the region.",
+             "layer": "L3", "topic": "Control Volumes", "source": "Lec 1 p.2",
+             "kc": "thermo.control_volume", "stratum": "boundary"},
+        ]
+        practice_cards.write_text("".join(json.dumps(x) + "\n" for x in practice_rows))
+        practice_apkg = td / "practice.apkg"
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(practice_cards), "--out", str(practice_work),
+                 "--gates-only", "--build", "--deck-name", "PRACTICE::TEST",
+                 "--out-apkg", str(practice_apkg)], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        assert practice_apkg.is_file(), r.stdout
+        assert "budget     2 cards / ceiling 1 examples / KC cap n/a (practice)" in r.stdout, r.stdout
+        practice_gates = json.loads((practice_work / "gates.json").read_text())
+        assert practice_gates["budget"]["practice"] is True, practice_gates["budget"]
+        assert practice_gates["budget"]["kc_budget"] is None, practice_gates["budget"]
+        assert practice_gates["budget"]["over_kc_budget"] is False, practice_gates["budget"]
+        assert practice_gates["errors"] == [], practice_gates["errors"]
+        bad_practice = td / "practice-bad.jsonl"
+        bad_practice.write_text(json.dumps(dict(practice_rows[0], source="")) + "\n")
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(bad_practice), "--out", str(practice_work),
+                 "--gates-only"], td)
+        assert r.returncode != 0 and "source" in r.stdout.lower(), (r.stdout, r.stderr)
+        print("ok    practice decks use base checks, no KC cap, and build")
+
+        type_work = td / "type-work"
+        type_work.mkdir()
+        (type_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n- goal: concept\n\n"
+            "## Scope\n\n- Ceiling: 2\n")
+        (type_work / "kcs.md").write_text(
+            "# KCs\n\n| kc | type | claim | why | requires | evidence_quote | source |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| x | concept | X is a reusable idea. | Reused | — | derived | derived |\n")
+        type_cards = td / "type-cards.jsonl"
+        type_cards.write_text("".join(json.dumps(row) + "\n" for row in [
+            {"front": "Why does the reusable X idea hold in this setup?", "back": "X holds. **Why:** it follows from the setup.",
+             "layer": "L2", "topic": "T", "source": "derived", "kc": "x"},
+            {"front": "What consequence does the reusable X idea imply?", "back": "It implies Y. **Why:** the consequence is direct.",
+             "layer": "L2", "topic": "T", "source": "derived", "kc": "x"},
+        ]))
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(type_cards), "--out", str(type_work),
+                 "--gates-only"], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        type_gates = json.loads((type_work / "gates.json").read_text())
+        assert type_gates["kc_shape"]["all_two"] is True, type_gates["kc_shape"]
+        packet_hash = hashlib.sha256(
+            (type_work / "review_packet.md").read_bytes()).hexdigest()
+        assert type_gates["review_packet_sha"] == packet_hash, type_gates["review_packet_sha"]
+        assert "kc-shape" in r.stdout and "packet-sha" in r.stdout, r.stdout
+        (type_work / "kcs.md").write_text(
+            "# KCs\n\n| kc | type | claim | why | requires | evidence_quote | source |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| x | procedure | X is a reusable idea. | Reused | — | derived | derived |\n")
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(type_cards), "--out", str(type_work),
+                 "--gates-only"], td)
+        assert r.returncode != 0 and "type changed" in r.stdout, (r.stdout, r.stderr)
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(type_cards), "--out", str(type_work),
+                 "--gates-only"], td)
+        assert r.returncode != 0 and "type changed" in r.stdout, (r.stdout, r.stderr)
+        (type_work / "kcs.md").write_text(
+            "# KCs\n\n| kc | type | claim | why | requires | evidence_quote | source |\n"
+            "|---|---|---|---|---|---|---|\n"
+            "| x | procedure | X is a procedure idea. | Reused | — | derived | derived |\n")
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(type_cards), "--out", str(type_work),
+                 "--gates-only"], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        (type_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n- goal: practice\n\n"
+            "## Scope\n\n- Ceiling: 2\n")
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(type_cards), "--out", str(type_work),
+                 "--gates-only"], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        print("ok    type relabeling is sticky; changed claims and practice bypass")
+        assert pipeline._warn_category(
+            "card 8: topic tag 'Buoyancy' appears only in the answer") == "tag"
+        assert pipeline._warn_category(
+            "KC 'x' -- evidence_quote is very short") == "evidence"
+        assert pipeline._warn_category(
+            "front has complex inline math; put it on its own line") == "math"
+        print("ok    warning categories distinguish tags, evidence, and math")
+        warn_work = td / "warn-work"
+        warn_work.mkdir()
+        (warn_work / "intake.md").write_text(
+            "# Intake\n\n- review: no review\n\n## Scope\n\n- Ceiling: 1\n")
+        warn_cards = td / "warn-cards.jsonl"
+        warn_cards.write_text(json.dumps({
+            "front": "Why is the relation $V = \\frac{1}{2}$ used here?",
+            "back": "Buoyancy balances the object. **Why:** the displaced fluid matters.",
+            "layer": "L2", "topic": "Buoyancy", "source": "derived"}) + "\n")
+        r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
+                 "--cards", str(warn_cards), "--out", str(warn_work),
+                 "--gates-only"], td)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        warn_gates = json.loads((warn_work / "gates.json").read_text())
+        assert warn_gates["warn_categories"].get("tag") == 1, warn_gates["warn_categories"]
+        assert warn_gates["warn_categories"].get("math") == 1, warn_gates["warn_categories"]
+        assert "warn-mix" in r.stdout and "math 1" in r.stdout, r.stdout
+        print("ok    gates expose warning categories and warn-mix")
 
         image_work = td / "image-work"
         image_work.mkdir()
@@ -520,7 +776,8 @@ def main() -> int:
                  "--gates-only"], td)
         assert r.returncode != 0 and "missing the `why` column" in r.stdout, (
             r.stdout, r.stderr)
-        print("ok    kcs.md without a why column blocks the gates")
+        assert "missing 'type'" in r.stdout, r.stdout
+        print("ok    kcs.md without a why column or type blocks concept gates")
 
         no_gate = work / "no-gate"
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),

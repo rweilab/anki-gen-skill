@@ -40,10 +40,42 @@ def load_cards(path) -> list[Card]:
     One loader, here, so the builder, the validator, triage and the review server
     cannot disagree about what a deck file is.
     """
-    text = Path(path).read_text()
+    try:
+        text = Path(path).read_text()
+    except OSError as exc:
+        raise ValueError(f"{path}: cannot read cards: {exc}") from exc
     if Path(path).suffix == ".jsonl":
-        return [json.loads(ln) for ln in text.splitlines() if ln.strip()]
-    return json.loads(text)
+        cards: list[Card] = []
+        for line_no, line in enumerate(text.splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                card = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"{path}:{line_no}: invalid JSONL: {exc.msg} "
+                    f"(column {exc.colno}); one complete JSON object per line, "
+                    "no trailing comma") from exc
+            if not isinstance(card, dict):
+                raise ValueError(
+                    f"{path}:{line_no}: a JSONL card must be a JSON object, "
+                    f"not {type(card).__name__}")
+            cards.append(card)
+    else:
+        try:
+            cards = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"{path}: invalid JSON: {exc.msg} (line {exc.lineno}, "
+                f"column {exc.colno}); use one complete JSON array or switch to "
+                "JSONL") from exc
+        if not isinstance(cards, list):
+            raise ValueError(f"{path}: cards must be a JSON array or JSONL")
+    if not cards:
+        raise ValueError(f"{path}: no cards found")
+    if any(not isinstance(card, dict) for card in cards):
+        raise ValueError(f"{path}: every card must be a JSON object")
+    return cards
 
 
 def card_hash(c: Card) -> str:

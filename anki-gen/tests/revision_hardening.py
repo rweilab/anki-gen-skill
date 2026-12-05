@@ -266,8 +266,10 @@ def make_work(td: Path, name: str, cards: list[dict]) -> Path:
     work = td / name
     work.mkdir()
     (work / "intake.md").write_text("# Intake\n\nsecond year\n")
-    (work / "scope_gate.md").write_text("# Scope\n\nformula sheet given\n")
-    (work / "authoring_ledger.md").write_text("# Ledger\n\n1. why\n")
+    (work / "kcs.md").write_text(
+        "# KCs\n\n| kc | type | claim | why | requires | evidence_quote | source |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| heap | concept | Heap classes bound fragmentation. | Reused | — | derived | derived |\n")
     (work / "cards.jsonl").write_text(
         "".join(json.dumps(c) + "\n" for c in cards))
     (work / "curated.json").write_text(json.dumps({

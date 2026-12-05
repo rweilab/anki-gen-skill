@@ -23,8 +23,10 @@ GOLDEN = ROOT / "tests" / "golden_cards.jsonl"
 
 sys.path.insert(0, str(SCRIPTS))
 from build_apkg import normalize_objects, study_order  # noqa: E402
-from cardid import card_hash  # noqa: E402
-from validate_cards import similar_answer_pairs, requires_depths  # noqa: E402
+from cardid import card_hash, load_cards  # noqa: E402
+from validate_cards import (check_cards, check_structure, concept_checks,  # noqa: E402
+                           kc_card_budget, kc_concept_findings,
+                           similar_answer_pairs, requires_depths)
 from render import to_html, with_source  # noqa: E402
 
 BASE = {
@@ -136,6 +138,16 @@ def main() -> int:
     assert "&#36;5" in dollars and r"\(x\)" in dollars, dollars
     doubled = to_html(r"Anki delimiters \\(x\\) here.")
     assert r"\(x\)" in doubled and r"\\(x\\)" not in doubled, doubled
+    display = to_html(r"$x = \tfrac{1}{2}$")
+    assert 'class="math-block"' in display and r"\dfrac" in display, display
+    unbraced = to_html(r"$x = \tfrac12$")
+    assert r"\dfrac12" in unbraced, unbraced
+    aligned = to_html(r"$$\begin{aligned}a&=b\\c&=d\end{aligned}$$")
+    assert 'class="math-block"' in aligned and r"\begin{aligned}" in aligned, aligned
+    options = to_html("Which applies?\nA. one\nB. two\nC. three")
+    assert options.count("<br>") >= 2 and "A. one" in options, options
+    print("ok    display math and MCQ line breaks render")
+
     print("ok    render repairs code-span math, dollars, and section paragraphs")
 
     skill = (ROOT / "SKILL.md").read_text()
@@ -161,6 +173,37 @@ def main() -> int:
     assert not (ROOT / "maintainers" / "README.md").exists()
     assert not (ROOT / "maintainers" / "cold-audit.md").exists()
     print("ok    execution and quality guardrails present")
+
+    # The changelog format is a contract: dated headings, one line per bullet.
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        copy_scripts(td / "scripts")
+        (td / "VERSION").write_text("1.6.0\n")
+        good = (
+            "# Changelog\n\n"
+            "- **v1.6.0** — Test\n\n"
+            "## v1.6.0 — 2026-12-03 — Test\n\n"
+            "- One line.\n"
+        )
+        (td / "CHANGELOG.md").write_text(good)
+        r = run([sys.executable, str(td / "scripts" / "changelog_check.py")])
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        (td / "CHANGELOG.md").write_text(
+            good.replace("- One line.\n", "- One line.\n  wrapped.\n"))
+        r = run([sys.executable, str(td / "scripts" / "changelog_check.py")])
+        assert r.returncode == 1 and "wraps a bullet" in r.stderr, (
+            r.stdout, r.stderr)
+        (td / "CHANGELOG.md").write_text(
+            good.replace("## v1.6.0 — 2026-12-03 — Test",
+                         "## v1.6.0 — Test"))
+        r = run([sys.executable, str(td / "scripts" / "changelog_check.py")])
+        assert r.returncode == 1, (r.stdout, r.stderr)
+        (td / "CHANGELOG.md").write_text(good)
+        (td / "VERSION").write_text("1.5.9\n")
+        r = run([sys.executable, str(td / "scripts" / "changelog_check.py")])
+        assert r.returncode == 1 and "VERSION 1.5.9" in r.stderr, (
+            r.stdout, r.stderr)
+    print("ok    changelog format guard")
 
     # Identity follows content, never a stale explicit hash.
     stale = dict(BASE, hash="deadbeef")
@@ -244,7 +287,7 @@ def main() -> int:
 ## KCs
 | kc_id | type | claim | source | evidence_quote | requires |
 |---|---|---|---|---|---|
-| thermo.control_volume | concept | A control volume is fixed. | Lec 04 p.3 | A control volume is fixed. | — |
+| thermo.control_volume | anchor | A control volume is fixed. | Lec 04 p.3 | A control volume is fixed. | — |
 | thermo.steady_flow | procedure | Apply the steady-flow equation. | Lec 04 p.12 | Apply the steady-flow equation. | thermo.control_volume |
 """
     kc_cards = [
@@ -307,10 +350,73 @@ def main() -> int:
     flat_cards = [kc_cards[0], kc_cards[1]]
     data, _ = validate_with(flat_cards, ledger=flat_ledger,
                              source="A control volume is fixed. Apply the steady-flow equation.")
-    assert data["valid"] is True, data
-    assert any("reads as a card index" in w for w in data["warnings"]), data
-    assert any("single-card concept" in w for w in data["warnings"]), data
-    print("ok    flat KC map warns instead of forcing filler")
+    assert data["valid"] is False, data
+    assert any("single-card concept" in e for e in data["errors"]), data
+    print("ok    flat KC map rejects single-card concepts")
+
+    ratio_ledger = """# KCs
+
+| kc | type | claim | why | requires | evidence_quote | source |
+|---|---|---|---|---|---|---|
+| a | concept | A control volume is fixed. | Reused by balances | — | derived | derived |
+"""
+    ratio_cards = [
+        dict(BASE, front="What is a control volume?",
+             back="A fixed region. **Why:** mass flows through it.",
+             kc="a", source="derived"),
+        dict(BASE, front="Why does a control volume help a balance?",
+             back="It fixes the region. **Why:** the boundary is the bookkeeping device.",
+             kc="a", source="derived"),
+        dict(BASE, front="When does a control volume fail?",
+             back="When the boundary moves. **Why:** the balance must follow the region.",
+             kc="a", source="derived"),
+    ]
+    data, _ = validate_with(ratio_cards, ledger=ratio_ledger)
+    assert data["valid"] is False, data
+    assert any("type-aware budget" in e for e in data["errors"]), data
+    print("ok    type-aware KC budget is an error")
+
+    fact_ledger = """# KCs
+
+| kc | type | claim | why | requires | evidence_quote | source |
+|---|---|---|---|---|---|---|
+| a | fact | Alpha is one. | Reused by the chapter | — | derived | derived |
+| b | fact | Beta is two. | Reused by the chapter | — | derived | derived |
+| c | definition | Gamma is three. | Reused by the chapter | — | derived | derived |
+"""
+    fact_cards = [
+        dict(BASE, topic="Topic A", front="What is alpha?",
+             back="One. **Why:** it is a fact.", kc="a", source="derived"),
+        dict(BASE, topic="Topic B", front="What is beta?",
+             back="Two. **Why:** it is a fact.", kc="b", source="derived"),
+        dict(BASE, topic="Topic C", front="What is gamma?",
+             back="Three. **Why:** it is a definition.", kc="c", source="derived"),
+    ]
+    data, _ = validate_with(fact_cards, ledger=fact_ledger)
+    assert data["valid"] is False, data
+    assert any("fact index" in e for e in data["errors"]), data
+    print("ok    fact/definition KC maps across topics are rejected as an index")
+
+    typed = {f"concept.{i}": {"type": "concept"} for i in range(27)}
+    typed.update({f"procedure.{i}": {"type": "procedure"} for i in range(5)})
+    assert kc_card_budget(typed) == 64
+    print("ok    type-aware budget derives 64 from 27 concept + 5 procedure")
+
+    shape_lines = ["# KCs", "",
+                   "| kc | type | claim | why | requires | evidence_quote | source |",
+                   "|---|---|---|---|---|---|---|"]
+    shape_cards = []
+    for i in range(8):
+        shape_lines.append(f"| shape.{i} | concept | Claim {i} | Reused | — | derived | derived |")
+        for j in range(2):
+            shape_cards.append(dict(
+                BASE, kc=f"shape.{i}", source="derived",
+                front=f"Question {i}-{j}: why does this hold?",
+                back=f"Answer {i}-{j}. **Why:** because it follows."))
+    shape_findings = kc_concept_findings(shape_cards, "\n".join(shape_lines),
+                                         require_type=True)
+    assert any("KC shape" in msg and "exactly 2" in msg for _, msg in shape_findings), shape_findings
+    print("ok    uniform all-2/budget-2 KC shape is surfaced for review")
 
     boundary_ledger = """# KCs
 
@@ -331,14 +437,14 @@ def main() -> int:
              kc="c", source="derived"),
     ]
     data, _ = validate_with(boundary_cards, ledger=boundary_ledger)
-    assert not any("reads as a card index" in w for w in data["warnings"]), data
-    print("ok    boundary singles do not trigger the card-index warning")
+    assert data["valid"] is True, data
+    print("ok    boundary singles are allowed")
 
     why_ledger = """# KCs — Thermodynamics
 
 | kc | type | claim | why | requires | evidence_quote | source |
 |---|---|---|---|---|---|---|
-| thermo.control_volume | concept | A control volume is fixed. | Reused by every balance | — | A control volume is fixed. | Lec 04 p.3 |
+| thermo.control_volume | anchor | A control volume is fixed. | Reused by every balance | — | A control volume is fixed. | Lec 04 p.3 |
 | thermo.steady_flow | procedure | Apply the steady-flow equation. | One-card method choice | thermo.control_volume | Apply the steady-flow equation. | Lec 04 p.12 |
 """
     data, _ = validate_with(kc_cards, ledger=why_ledger,
@@ -381,8 +487,8 @@ def main() -> int:
                              ledger=boundary_ledger,
                              source="A control volume is fixed.")
     assert data["valid"] is True, data
-    assert not any("single-card boundary" in w for w in data["warnings"]), data
-    print("ok    single-card boundary KC is allowed")
+    assert not any("single-card" in w for w in data["warnings"]), data
+    print("ok    justified single-card KC is allowed")
     no_stratum = [dict(kc_cards[1], stratum=""), dict(kc_cards[2], stratum="")]
     data, _ = validate_with(no_stratum, ledger=ledger,
                              source="A control volume is fixed. Apply the steady-flow equation.")
@@ -408,7 +514,7 @@ def main() -> int:
 ## KCs
 | kc_id | type | claim | source | requires |
 |---|---|---|---|---|
-| thermo.control_volume | concept | A control volume is fixed. | Lec 04 p.3 | — |
+| thermo.control_volume | anchor | A control volume is fixed. | Lec 04 p.3 | — |
 | thermo.steady_flow | procedure | Apply the steady-flow equation. | Lec 04 p.12 | thermo.control_volume |
 """
     data, _ = validate_with(kc_cards, ledger=legacy_ledger,
@@ -422,6 +528,15 @@ def main() -> int:
                              source="A control volume is fixed. Apply the steady-flow equation.")
     assert data["valid"] is True, data
     print("ok    quoted evidence cells are accepted")
+
+    pointer_card = dict(BASE, back="See card 2 for the rest of the argument.")
+    base_errs, _, _ = check_structure([pointer_card])
+    assert not base_errs, base_errs
+    concept_errs, _ = concept_checks([pointer_card])
+    assert any("points at another card" in e for e in concept_errs), concept_errs
+    full_errs, _, _ = check_cards([pointer_card])
+    assert any("points at another card" in e for e in full_errs), full_errs
+    print("ok    structural and concept checks compose without overlap")
 
     procedure = dict(BASE, layer="Procedure",
                      front="A block on a rough incline. Determine the acceleration. Which method applies?",
@@ -635,11 +750,41 @@ def main() -> int:
         for i in range(1, 9)], "warning", "topics")
     case("exact duplicate cards", lambda: [BASE, BASE],
          "error", "exact duplicates")
-    why_card, _ = validate([dict(
-        BASE, topic="Glycolysis", objects=[],
-        front="Why does the six-carbon sugar split into two trioses?",
-        back="**Why:** the payoff phase needs two three-carbon substrates.")])
-    assert why_card["valid"] is True, why_card
+    inline_options = [dict(BASE, objects=[], front="Which pressure applies? A. gauge B. absolute C. both")]
+    data, _ = validate(inline_options)
+    assert any("multiple-choice options share a line" in e for e in data["errors"]), data
+    line_options = [dict(BASE, objects=[], front="Which pressure applies?\nA. gauge\nB. absolute\nC. both")]
+    data, _ = validate(line_options)
+    assert data["valid"] is True, data
+    for front in ("Which? (A) one (B) two", "Which? A.one B.two",
+                  "Which? 10. one 11. two"):
+        data, _ = validate([dict(BASE, objects=[], front=front)])
+        assert any("multiple-choice options share a line" in e for e in data["errors"]), data
+    code_options = [dict(BASE, objects=[], front="Use `A.one B.two` literally here.")]
+    data, _ = validate(code_options)
+    assert not any("multiple-choice options share a line" in e for e in data["errors"]), data
+    print("ok    MCQ options must each start a line")
+    complex_inline = [dict(BASE, objects=[], front=r"Why is $V = \frac{1}{2}$ here?")]
+    data, _ = validate(complex_inline)
+    assert any("complex inline math" in w for w in data["warnings"]), data
+    standalone_multi = [dict(BASE, objects=[],
+                             front=r"$V=\frac{1}{2}$ $E=\frac{1}{3}$")]
+    data, _ = validate(standalone_multi)
+    assert not any("complex inline math" in w for w in data["warnings"]), data
+    print("ok    complex inline math warns; standalone math does not")
+    jsonl_dir = tempfile.mkdtemp()
+    try:
+        bad_path = Path(jsonl_dir) / "bad.jsonl"
+        bad_path.write_text('{}\n{"front":"a","back":"b"},\n')
+        try:
+            load_cards(bad_path)
+        except ValueError as exc:
+            assert "bad.jsonl:2" in str(exc) and "trailing comma" in str(exc), exc
+        else:
+            raise AssertionError("malformed JSONL was accepted")
+    finally:
+        shutil.rmtree(jsonl_dir, ignore_errors=True)
+    print("ok    malformed JSONL reports file, line, and fix")
     why_card, _ = validate([dict(
         BASE, topic="Glycolysis", objects=[],
         front="Why does the six-carbon sugar split into two trioses?",
@@ -680,6 +825,9 @@ def main() -> int:
     data, _ = validate([dict(BASE, front="Why does the current stop?",
                              back="A replacement \ufffd in the extracted text.")])
     assert any("replacement character" in w for w in data["warnings"]), data
+    data, _ = validate([dict(BASE, front="Why does the current stop?",
+                             back="Line one<br>Line two. **Why:** reason.")])
+    assert any("literal <br>" in w for w in data["warnings"]), data
     print("ok    MathJax symbols, text debris, and literal <br> are warned")
     data, _ = validate([dict(BASE, front="Does a series circuit keep the same current?",
                              back="**Yes, because there is one path.**")])
@@ -712,7 +860,98 @@ def main() -> int:
     assert "duplicate" in out, out
     data, _ = validate(same_answer)
     assert not any("overlapping" in w for w in data["warnings"]), data
-    print("ok    answer-aware overlap warning")
+    print("ok    answer overlap is an ROI candidate, not a validator warning")
+
+    same_decision = [
+        dict(BASE, topic="Scheduling", kc="sched.pick", stratum="mechanism",
+             front="How is the next task chosen?",
+             back="The scheduler picks the highest-priority ready task."),
+        dict(BASE, topic="Scheduling", kc="sched.pick", stratum="mechanism",
+             front="How does the scheduler choose the next task?",
+             back="The scheduler picks the highest priority ready task."),
+    ]
+    data, _ = validate(same_decision)
+    assert any("test the same decision" in e for e in data["errors"]), data
+    cue_pair = [
+        dict(BASE, topic="Scheduling", kc="sched.pick", stratum="mechanism",
+             front="How is the next task chosen?",
+             back="The scheduler picks the highest-priority ready task."),
+        dict(BASE, topic="Scheduling", kc="sched.pick", stratum="mechanism",
+             front="Why is the next task chosen?",
+             back="The scheduler picks the highest-priority ready task."),
+    ]
+    data, _ = validate(cue_pair)
+    assert not any("test the same decision" in e for e in data["errors"]), data
+    cloze_siblings = [
+        dict(BASE, topic="Color", layer="L1", kc="color.rgb", stratum="concept",
+             cloze=True, front="{{c1::red}} and green",
+             back="Additive mixing uses three primaries."),
+        dict(BASE, topic="Color", layer="L1", kc="color.rgb", stratum="concept",
+             cloze=True, front="red and {{c1::green}}",
+             back="Additive mixing uses three primaries."),
+    ]
+    data, _ = validate(cloze_siblings)
+    assert not any("test the same decision" in e for e in data["errors"]), data
+    list_a = [dict(BASE, topic="Methods", kc="ode.methods", stratum="procedure",
+                   front="What are the steps for a separable ODE?",
+                   back="1. Separate variables.\n2. Integrate both sides.\n"
+                        "3. Apply the initial condition.")]
+    list_b = [dict(BASE, topic="Methods", kc="ode.methods", stratum="procedure",
+                   front="What are the steps for a linear ODE?",
+                   back="1. Find the integrating factor.\n2. Multiply both sides.\n"
+                        "3. Integrate.")]
+    data, _ = validate(list_a + list_b)
+    assert not any("test the same decision" in e for e in data["errors"]), data
+    same_list = [dict(list_a[0]), dict(list_b[0], back=list_a[0]["back"])]
+    data, _ = validate(same_list)
+    assert any("test the same decision" in e for e in data["errors"]), data
+    step_a = [dict(BASE, topic="Methods", kc="ode.steps", stratum="procedure",
+                   front="What are the steps?", back="Step 1. Do A.\nStep 2. Do B.")]
+    step_b = [dict(BASE, topic="Methods", kc="ode.steps", stratum="procedure",
+                   front="What are the steps?", back="Step 1. Do C.\nStep 2. Do D.")]
+    data, _ = validate(step_a + step_b)
+    assert not any("test the same decision" in e for e in data["errors"]), data
+    same_first = [
+        dict(BASE, topic="Coefficients", kc="coef.value", stratum="fact",
+             front="What is the coefficient?",
+             back="0.5 is the coefficient. The units are SI."),
+        dict(BASE, topic="Coefficients", kc="coef.value", stratum="fact",
+             front="What is the coefficient?",
+             back="0.5 is the coefficient. The units are cgs."),
+    ]
+    data, _ = validate(same_first)
+    assert not any("test the same decision" in e for e in data["errors"]), data
+    leak = [dict(BASE, topic="Color", layer="L1", kc="color.rgb", stratum="concept",
+                 cloze=True, front="The color {{c1::red}} is called red.",
+                 back="Red is an additive primary. **Why:** the eye has red cones.")]
+    data, _ = validate(leak)
+    assert any("cloze blank repeats its answer" in e for e in data["errors"]), data
+    single_leak = [dict(BASE, topic="Color", layer="L1", kc="color.x",
+                        stratum="concept", cloze=True,
+                        front="The symbol {{c1::x}} marks the x axis.",
+                        back="The x axis is horizontal. **Why:** coordinates.")]
+    data, _ = validate(single_leak)
+    assert any("cloze blank repeats its answer" in e for e in data["errors"]), data
+    single_ok = [dict(BASE, topic="Color", layer="L1", kc="color.x",
+                      stratum="concept", cloze=True,
+                      front="The symbol {{c1::x}} marks an axis.",
+                      back="The x axis is horizontal. **Why:** coordinates.")]
+    data, _ = validate(single_ok)
+    assert not any("cloze blank repeats" in e for e in data["errors"]), data
+    good_cloze = [dict(BASE, topic="Color", layer="L1", kc="color.rgb",
+                       stratum="concept", cloze=True,
+                       front="The additive primaries are {{c1::red}}, "
+                       "{{c2::green}}, and {{c3::blue}}.",
+                       back="Additive mixing uses red, green, and blue.")]
+    data, _ = validate(good_cloze)
+    assert not any("cloze blank repeats" in e for e in data["errors"]), data
+    twin_cloze = [dict(BASE, topic="Color", layer="L1", kc="color.twin",
+                       stratum="concept", cloze=True,
+                       front="The first sample is {{c1::red}} and the second is {{c2::red}}.",
+                       back="Both samples are red. **Why:** the same pigment.")]
+    data, _ = validate(twin_cloze)
+    assert not any("cloze blank repeats" in e for e in data["errors"]), data
+    print("ok    same-decision uses the whole answer block; cloze leaks are errors")
 
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
@@ -739,6 +978,21 @@ def main() -> int:
                                  back="There is only one path.")], mut)
         assert not any("yes/no front" in w for w in data["warnings"]), data
         print("ok    sabotage detected: yes/no front")
+
+        mut = copy_scripts(td / "mut-decision")
+        mutate(mut / "validate_cards.py", mut / "validate_cards.py",
+               [("for i, j in same_decision_pairs(cards):\n        errs.append",
+                 "for i, j in []:\n        errs.append")])
+        data, _ = validate(same_decision, mut)
+        assert not any("test the same decision" in e for e in data["errors"]), data
+        print("ok    sabotage detected: same-decision surplus")
+
+        mut = copy_scripts(td / "mut-cloze")
+        mutate(mut / "validate_cards.py", mut / "validate_cards.py",
+               [("for leak in cloze_leaks(front):", "for leak in []:")])
+        data, _ = validate(leak, mut)
+        assert not any("cloze blank repeats" in e for e in data["errors"]), data
+        print("ok    sabotage detected: cloze leak")
 
     # Golden deck: quality counters must not silently drop.
     golden = load_golden()

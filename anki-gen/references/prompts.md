@@ -15,7 +15,8 @@ the scope gate filters. Read `intake.md` § Scope first.
 the source; (3) classify each with `layer` (L1/L2/L3/Procedure), `topic`, `objects`, `type`
 (fact/formula/definition/concept/derivation/boundary/procedure), `kc_id` (stable, opaque, e.g.
 `thermo.steady_flow`), `kc_type`, optional `stratum`, `requires` (KC IDs), and `source` (file +
-page/slide/line). Use `source`, not `source_ref`.
+page/slide/line). Use `source`, not `source_ref`. A KC is one coherent unit and a card is one
+retrieval decision: do not emit a card per sentence or per fact.
 
 `topic` is the chapter/lecture heading, never a layer code, lecture number, fact, or subtopic; same
 lecture shares the topic. `objects` is 0–2 cross-topic buckets; prefer `[]`. Tags are front-visible:
@@ -38,15 +39,19 @@ Method/next-step problem fronts are Procedure cards, not exclusions. Scope is th
 
 ## DEBLOATER PROMPT
 
-A short judgement pass after review, not a subagent. `roi_report.py` is a signal: it now includes
-restatement, duplicate, and split candidates. Measured review feedback outranks it. Never auto-cut.
+A short judgement pass inside the post-review rewrite, not a subagent and not a separate pass.
+`roi_report.py` is a signal: it now includes restatement, duplicate, and split candidates. Measured
+review feedback outranks it. Never auto-cut.
 
 - **Audience sets aggressiveness:** cramming keeps anchors; a strong learner can lose them.
 - **Redundancy** → drop/merge. **Bad bundling** (independent facts share a schedule) → split.
   **Good chunk** (items always transfer together) → keep.
+- **Same decision** (same kc/layer/stratum/cue and the same answer) → merge. **Same answer,
+  different cue** → keep; it is a different decision. A budget-1 single-card KC may be complete;
+  budget-2 singles are already gate errors. Do not pad to reach a count.
 - **Protect** anchors, reciprocal procedures, one procedure walkthrough per procedure. Compress long
   backs before deleting; keep the why.
 - **Report protections as well as cuts.** Name the card by topic and number; do not quote card
   text.
-- **Apply to `cards.jsonl` in one complete whole-file write**, then run one gates call. Never edit
-  the `.apkg`.
+- **Apply with the review actions in one complete whole-file write**, then run one gates call.
+  Never edit the `.apkg`.

@@ -27,8 +27,8 @@ accepts `.mp4`, `.mkv`, `.mov`, `.webm`, `.m4v`, `.avi`, and audio-only
   `whisper-cli` runs the same audio through whisper.cpp; its model downloads on
   first use. YouTube does not use either backend.
 - A directory is processed as a batch. Unsupported files are skipped and reported.
-- Local IDs are hashes of path + size + mtime; transcripts are cached by file,
-  model, and language.
+- Local IDs are hashes of path + size + mtime; sidecar captions are reused, while
+  generated transcripts are written into the current work tree (no cross-run cache).
 - Source labels are `<filename or title> @ mm:ss`; `source_url` is intentionally
   empty for local files. Never fabricate a URL.
 - Media never leaves the machine. The first run downloads a model once into
@@ -38,21 +38,21 @@ accepts `.mp4`, `.mkv`, `.mov`, `.webm`, `.m4v`, `.avi`, and audio-only
   `--images auto`; audio-only inputs skip frames; `--images no` disables them.
 - `pipeline.py --sources <local-file-or-directory> --out "$WORK"` is the preferred one-call path.
 
-## Questions, once
+## Defaults, once
 
 Answers go in `$WORK/intake.md`; the extraction, authoring, and review steps read them instead of
-re-asking.
+re-asking. Zero questions is normal; ask at most one only when the prompt genuinely cannot choose.
 
-- Local: which file/directory, title, language, and whether a sidecar caption exists?
-- YouTube: whole playlist, or videos x–z?
-- Pull still frames when a diagram appears? yes/no/auto (video defaults to auto).
-  - yes: automatic scoring; ambiguous frames are confirmed through the separate
-    `image-vision` skill when a key is available. The main model does not read a
-    frame unless the bounded fallback conditions in `SKILL.md` hold. A shared
-    diagram may be reused on multiple cards;
-  - no: transcript-only.
-- If “find it”: search, prefer the official channel/playlist, and state the choice.
-  Ask one confirmation if the match is not strong.
+- Local: use the named file/directory; infer title and language from metadata. Ask only if the
+  file is missing or ambiguous.
+- YouTube: a playlist defaults to the whole playlist; accept `--items` when the prompt names a
+  range. Do not ask the range question by itself.
+- Images default on for diagram-bearing video; use `--images auto|yes|no` from the caller's
+  prompt. There is no separate "pull frames?" question. Ambiguous frames go through the separate
+  `image-vision` skill when available; the main model does not read frames unless the bounded
+  fallback conditions in `SKILL.md` hold.
+- If “find it”: search, prefer the official channel/playlist, and state the choice. Ask one
+  confirmation only if the match is not strong.
 
 ## Transcripts
 

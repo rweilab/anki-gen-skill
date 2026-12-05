@@ -183,10 +183,8 @@ def attach(ac: AnkiConnect, selector: str, *, reconstruct: bool = False,
                         artifacts={
                             "intake.md": "# Intake\n\n- Reconstructed from AnkiConnect; "
                                          "the original intake is unavailable.",
-                            "scope_gate.md": "# Scope gate\n\n- Reconstructed; no "
-                                           "authored scope gate is available.",
-                            "authoring_ledger.md": "# Authoring ledger\n\n- "
-                                                 "Reconstructed; no authored ledger is available.",
+                            "kcs.md": "# KCs\n\n- Reconstructed; no authored KC "
+                                      "map is available.",
                         })
         context = dc.load(saved["key"])
     name = live_deck_name(ac, context, selector)

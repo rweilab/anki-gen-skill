@@ -34,8 +34,8 @@ decks/<deck_uuid>/
   resources.jsonl      open resource index
   resources/           arbitrary files (media, notes, datasets, future kinds)
   thumbnails/          adaptive previews, not card media
-  evidence/            intake.md, scope_gate.md, kcs.md,
-                       review_actions.json or legacy review_actions.md (optional)
+  evidence/            intake.md, kcs.md, review_actions.json
+                       (optional legacy scope_gate.md/authoring_ledger.md for old dossiers)
   revisions/           plans, conflicts, affected-state backups, apply/verify/revert logs
   snapshots/           AnkiConnect exportPackage (deck.apkg) + metadata-only snapshot.json
 ```
@@ -97,21 +97,18 @@ Data flow: `attach` writes state, `plan` writes a plan, `apply` writes snapshot 
 affected backup + apply log, and `revert` reads the backup + apply log. Old state
 is never duplicated in `snapshot.json`.
 
-## Deferred: v1.5 deck revisions
+## v1.5 deck revisions — implementation notes
 
-**v1.5 status:** implemented in `scripts/dossier/`, `scripts/revision_ops/`,
-`scripts/deck_context.py`, `scripts/revision.py`, and `scripts/anki_connect.py`. The notes
-below remain the rationale and the boundaries.
-
-Do not implement this in v1.4.x. Notes only:
+Implemented in `scripts/dossier/`, `scripts/revision_ops/`, `scripts/deck_context.py`,
+`scripts/revision.py`, and `scripts/anki_connect.py`:
 
 - An `.apkg` import merges by note GUID; it does not replace the collection.
   Existing notes can update while keeping scheduling/history; new notes are
   added; notes absent from the package are not deleted. `.colpkg` replaces the
   whole collection and is not the revision mechanism.
-- Current note IDs are `md5(front|back)` (`cardid.py`). A stable explicit `hash`
-  is required before editing existing notes, or Anki sees a new note.
-- The future revision path needs: GUID extraction/migration, revision reports
-  (`added`/`updated`/`unchanged`/`retired`), note-type compatibility checks, and
-  optional AnkiConnect cleanup. `--merge-existing` is add-only and must not be
-  presented as an update path.
+- Build identity is `md5(front|back)` (`cardid.py`). Live revision matching uses
+  Anki note IDs and dossier `rev_id` state; do not add a stable `hash` to
+  `cards.jsonl` (it is ignored).
+- Revision reports use `added`/`updated`/`unchanged`/`retired`; the live path
+  checks note-type compatibility and keeps snapshots. `--merge-existing` is
+  add-only and is not an update path.

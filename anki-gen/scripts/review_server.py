@@ -91,12 +91,12 @@ def render_cloze(text: str, reveal: bool) -> str:
         marks.append(_split_hint(m.group(2)))
         return _TOK.format(len(marks) - 1)
 
-    out = to_html(CLOZE_RE.sub(grab, text))
+    out = to_html(CLOZE_RE.sub(grab, text), auto_display=False)
     for i, (answer, hint) in enumerate(marks):
         if reveal:
-            repl = f'<span class="cloze-reveal">{to_html(answer)}</span>'
+            repl = f'<span class="cloze-reveal">{to_html(answer, auto_display=False)}</span>'
         else:
-            label = to_html(hint) if hint else "&hellip;"
+            label = (to_html(hint, auto_display=False) if hint else "&hellip;")
             repl = f'<span class="cloze-blank">[{label}]</span>'
         out = out.replace(_TOK.format(i), repl)
     return out
@@ -1223,7 +1223,11 @@ def main() -> int:
                     else "review_feedback.jsonl")
 
     media_root = args.media_root or str(Path(args.cards).resolve().parent)
-    cards = load_cards(args.cards)
+    try:
+        cards = load_cards(args.cards)
+    except ValueError as exc:
+        print(f"review_server.py: {exc}", file=sys.stderr)
+        return 2
     if not isinstance(cards, list) or not cards:
         print("no cards to review", file=sys.stderr)
         return 2

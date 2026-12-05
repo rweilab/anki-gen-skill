@@ -7,6 +7,14 @@ Commands use `$SKILL` for the directory containing `SKILL.md`.
 Review happens in a throwaway localhost page, **not in the chat**. The 1–5 scale carries the two
 signals cutting and splitting need: *too hard for me* and *I already know this cold*.
 
+On a first generation, start the review server and hand over the URL. The adversarial pass may run
+**in parallel** with human review when scope, KCs, priorities, and card set are stable; both review
+the same packet, and cards are not rewritten until both return. `gates.json` records
+`review_packet_sha`; compare it with the final packet. If human feedback changes scope, KCs,
+priorities, or the card set, the pass is stale: run a fresh adversarial pass on the final deck.
+Only the caller can decline review; never set `review: no review` yourself. The human review is
+primary; the adversarial pass is secondary and never a substitute.
+
 ### Human quality rubric
 
 Use this on the human sample plus flagged cards. The full-deck adversarial reviewer uses the
@@ -31,27 +39,40 @@ judgment lens below; it is not a second compliance checklist.
 10. **Media bar:** a full image that illustrates the card; one by default, up to two when both are
     needed; no title/outline/crop/whitespace.
 
-Hard-fail: vague/unanswerable front, back unrelated to front, extraction debris/truncation, computed
-final value, unsupported source claim, cross-card/context pointer, whole-formula/prose cloze, or a
-Procedure card that is a worked/remaining solution. Flag: missing/unknown `kc`, unresolved `requires`,
-absent `evidence_quote`, a card-label KC, generic `why`, or a fragment KC. A KC map with more KCs than
-half the deck, or mostly single-card KCs, is a card index — flag it and group cards under shared
-concepts. Card count is not KC quality.
+Concept hard-fail: vague/unanswerable front, back unrelated to front, extraction debris/truncation,
+computed final value, unsupported source claim, cross-card/context pointer, whole-formula/prose
+cloze, or a Procedure card that is a worked/remaining solution. Flag: missing/unknown `kc`, unresolved `requires`, absent
+`evidence_quote`, a card-label KC, generic `why`, or a fragment KC. A budget-2 KC with one card or a
+fact-index map is a gate error; the review judges claim value, not count.
+
+**Practice decks** run the base gate layer only. Concept-layer warnings are review signals, not
+gates; recognition/MCQ is allowed, and the production/computation/type-budget/fact-index rules are
+concept-only. Practice review still checks source, one decision, an unambiguous cue, and an
+answer-first back.
 
 **Full-deck adversarial reviewer:** run whenever a read-only subagent is available; skip only if
-none exists. Start after the web review opens, or after the gates call when the page is skipped.
-Give it `$WORK/review_packet.md` only; it contains every card. Ask for one line per card:
-`KEEP|FIX|FAIL | card number | one-line reason`.
+none exists. Start when `review_packet.md` exists; the human page may open concurrently.
+Give it `$WORK/review_packet.md` only; it contains every card. Ask for one action per card:
+`KEEP | MERGE <n> | REANGLE: <decision> | CUT | SPLIT | ADD ANCHOR — card n — one-line reason`.
+Every action must name what changes; a bare "FIX" is not an action. A `SPLIT` must add a card or
+name the existing card that owns the dropped decision. If the final packet differs and the change
+touched scope/KCs/priorities/card set/decisions, rerun the pass; formatting-only changes do not need one.
 
 **It is not a second validator.** The validator owns source presence, MathJax, tags, cloze braces,
 media shape, and field mechanics; do not spend findings re-auditing them. Its value is the
 judgment a validator cannot make. Use this lens:
 
 - **Retrieval value:** would this learner fail it after one careful read? If they would ace it,
-  FAIL; the deck's value is the fraction they fail, not its size.
-- **Single decision:** name the one thing a wrong answer repairs. More than one → FIX.
-- **Production:** can the answer be produced from memory, or is it recognition/computation?
-  Computation → FAIL.
+  FIX; the deck's value is the fraction they fail, not its size.
+- **Single decision:** name the one thing a wrong answer repairs. More than one → SPLIT.
+- **Same decision:** does another card test this decision with the same answer? MERGE with its
+  number. Same answer but a different cue (`what` vs `why`) is a different decision and stays.
+- **Production:** concept only. Can the answer be produced from memory, or is it
+  recognition/computation? Computation → FAIL. Practice may use recognition/MCQ.
+- **Too easy:** concept only. Recognition, a yes/no, multiple-choice options, or the answer already
+  on the front → REANGLE or CUT. Practice skips this test.
+- **Too hard:** a computation, several decisions, or a missing prerequisite → REANGLE, split, or
+  ADD ANCHOR.
 - **Cue sufficiency:** does the front name the exact target and carry the data and conditions it
   needs? If not → FIX.
 - **Discrimination:** does it separate the target from a tempting sibling? If not → FIX.
@@ -64,10 +85,14 @@ judgment a validator cannot make. Use this lens:
 The principles are retrieval practice, desirable difficulty, interference/discrimination,
 expertise reversal, cognitive load, and transfer-appropriate processing. The packet carries the
 learner context, KC claims, and evidence quotes; do not give it the source corpus or the author's
-reasoning. Also flag a KC map that is mostly one-card.
+reasoning. A budget-1 single-card KC may be complete: check the claim, not the count. Budget-2 singles are gate errors.
 
-It never rewrites or certifies. If it returns no output or ends on its length limit, treat it as
-**not run**. Do not rerun it after a formatting-only change; render one card instead.
+It never rewrites or certifies. The main model applies every `MERGE`/`REANGLE`/`CUT`/`SPLIT`/`ADD ANCHOR` in
+the one whole-file write and reports what it applied; a kept flagged card needs a stated reason. A
+`SPLIT` needs a new card, or an explicit named card that owns the dropped decision; narrowing one
+card is not a split, and re-angling duplicates to protect a KC budget is not a merge. If the
+reviewer returns no output or ends on its length limit, treat it as **not run**. Do not rerun it
+after a formatting-only change; render one card instead.
 
 **Deck shape.** Does the deck contain the card family the learner asked for? If the target is
 method selection and every reviewed card is L1 recall, flag the family.
@@ -94,7 +119,7 @@ python3 "$SKILL/scripts/pipeline.py" --cards $WORK/cards.jsonl \
 | **Format** | does it read right? | one per card kind (layer × cloze), preferring an unflagged card |
 | **Breadth** | is the coverage right? | one per topic, preferring its `tier_zero` card — one slot answers both |
 
-**The human sample is capped at 12.** No `--max`/`--per-topic`; a bigger sample is certification,
+**The human sample defaults to 12.** `--max` is a deliberate diagnostic/certification override,
 not a quality setting. Fewer families can mean fewer than 12. Risk and format are never dropped.
 The default spans all four kinds and most topics.
 
@@ -110,7 +135,7 @@ certification.
 ### Run it
 
 The command binds `127.0.0.1`, prints the URL, and appends answers. **Each card shows why it was
-selected** ("flagged: near-duplicate front", "tier-zero"); a stale plan **aborts**. Without
+selected** ("flagged: same-decision duplicate", "tier-zero"); a stale plan **aborts**. Without
 `--plan` it renders every card — the fallback, not the flow.
 
 First generation runs review by default; later changes ask whether to reopen; if declined, say not
@@ -173,11 +198,27 @@ groups score 1 by topic/KC and lists score 5 removals, score 4 comments, and rec
 
 In one pass, apply all card changes in one complete write of `cards.jsonl` and fill
 `score1[].action` and `score1[].target` from the source of truth; set `"status": "resolved"`.
-Score 4 comments are applied from the feedback log; there is no action field for them. Every
-score-1 block must name one of `merge | relevel | replace | keep anchor` and a non-empty target.
-`pipeline.py --build` refuses while the file is missing, open, stale, or incomplete; a score-5
-card still present is incomplete. Score 1 is rescope evidence, never an automatic cut; score 5 is
-the only removal verdict. Then build; the build runs the gates once more.
+Score 2–4 comments are actions too; record their disposition in the final report even when the
+schema has no action field. Every score-1 block must name one of `merge | relevel | replace |
+keep anchor` and a non-empty target. `pipeline.py --build` refuses while the file is missing,
+open, stale, or incomplete; a score-5 card still present is incomplete. Score 1 is rescope
+evidence, never an automatic cut; score 5 is the only removal verdict. Then build; the build runs
+the gates once more. If the caller asked for MCQ/recognition, preserving that mode is part of the
+scope; converting most cards to open-ended is a priority change and needs explicit caller approval, not just a report.
+
+The action vocabulary is the same across the human review, the adversarial pass, and the debloat
+pass: `KEEP | MERGE | REANGLE | CUT | SPLIT | ADD ANCHOR`. Map `review_actions.json` values
+`merge` → `MERGE`, `relevel`/`replace` → `REANGLE`, and `keep anchor` → `KEEP ANCHOR`. Apply every
+action in the one post-review write; do not run a separate debloat pass.
+
+Warnings in `gates.json` are not interchangeable: answer-bearing tag warnings, short evidence
+quotes, topic-shape warnings, coverage gaps, and complex-inline-math warnings need different
+fixes. Read the categories before the report; `pipeline.py` prints `warn-mix`, and never summarize
+all of them as evidence noise.
+
+A diagram/media comment is an action: attach a matching source figure, or state that no suitable
+source exists. A final report that says “human feedback applied” without naming a dropped diagram
+request is incomplete.
 
 The KC map and cards remain the reasoning record. Read `cards.jsonl` once before the whole-file
 rewrite if it is not current; do not re-read it after. Do not re-read the corpus, build script,
@@ -255,8 +296,8 @@ chat before touching anything:
 **A summary that applied feedback only to reviewed cards has failed** when the rule was deck-wide.
 
 **Removing a rejected card.** Score 5 means remove it from `cards.jsonl`; do not reword it and let it
-back. A hash-list tombstone failed because re-scoping changes the hash. Read the log’s **last row per
-card** (`cardid.last_row_per_card`); a 5 followed by 3 must still be removed.
+back. There is no emitting script; `cards.jsonl` is the source of truth. A hash-list tombstone failed because re-scoping changes the hash. Read the log’s **last row per
+card** (`cardid.last_row_per_card`); only a final 5 removes — a 5 followed by 3 is not a removal.
 
 **Fallback.** If the server will not start, generate a self-contained HTML file, let the user review
 it, and accept one pasted JSON blob. The exception, not the flow.
