@@ -11,8 +11,10 @@ single-source diagnosis path. Long runs print `[media i/n]` and `[video i/n]` pr
 `--resume` and use `--status` to see completed, partial, failed, and interrupted work.
 Confirmation is card-driven **after** the card text exists: confirm only a frame you are about to
 attach, not the corpus. Prefer `direct` frames; if many candidates need confirmation, prioritize
-front/answer-critical diagrams and leave decorative backs unconfirmed. There is no image mode and no
-fixed image count. Ambiguous frames go through the separate `image-vision` skill.
+front/answer-critical diagrams and leave decorative backs unconfirmed. Images default on for
+diagram-bearing video; one image per card by default, up to two when both are needed.
+`references/authoring.md` § Media owns the policy; this file owns frame selection. Ambiguous frames
+go through the separate `image-vision` skill.
 
 ## Local recordings
 
@@ -130,7 +132,6 @@ pattern such as `pkill -f '[v]ision_check.py'`; never `pgrep -f` the literal nam
 model, retries 503/429, caches by SHA, stops on quota); one call per unique frame. Use the full
 pipeline for labels, relationships, handwriting, and ambiguous figures. For long series, process by
 chapter/topic and confirm only what cards need; no fixed per-video count.
-
 Attach frames only when they illustrate the card. Title/outline/agenda slides are
 not images: `frames.py` marks them `skip`, and a frame whose caption is only
 "Lecture: ..." needs a real recaption or removal. A `confirm` frame needs

@@ -35,12 +35,12 @@ labels each one with the axis it serves, so the reviewer knows what question it 
      "entries": [{"i": 5, "n": 5, "hash": ..., "topic": ..., "layer": ...,
                   "kind": "risk|format|breadth|depth", "reasons": [...]}]}
 
-`i` and `n` are the 1-based card number in cards.jsonll -- the numbering validate_cards,
+`i` and `n` are the 1-based card number in cards.jsonl -- the numbering validate_cards,
 roi_report and `--show N` all use. Cards are addressed by topic+hash everywhere else; the
 number is a display convenience, and any insert shifts it.
 
     python3 triage.py cards.jsonl
-    python3 triage.py cards.jsonll --per-topic 2 --max 30 -o review_plan.json
+    python3 triage.py cards.jsonl --per-topic 2 --max 30 -o review_plan.json
 """
 from __future__ import annotations
 
@@ -74,15 +74,17 @@ def _short(msg: str) -> str:
     return msg.split(" -- ", 1)[1] if " -- " in msg else msg
 
 
-def flagged_reasons(cards: list[Card], practice: bool = False) -> dict[int, list[str]]:
+def flagged_reasons(cards: list[Card], practice: bool = False,
+                    records: list[tuple[int, str, str]] | None = None) -> dict[int, list[str]]:
     """card number -> the reasons the validators distrust it. Info lines excluded.
 
+    Pass `records` from `validate_deck` to avoid recomputing the same checks.
     Practice decks use the base layer only; concept decks add the concept checks.
     Exact normalized duplicates are surfaced here; soft answer-overlap similarity is
     intentionally not part of the default triage path.
     """
     out: dict[int, list[str]] = {}
-    for i, sev, msg in review_findings(cards, practice=practice):
+    for i, sev, msg in review_findings(cards, practice=practice, records=records):
         if i == 0 or sev == "info":
             continue
         out.setdefault(i, []).append(_short(msg))
@@ -161,9 +163,10 @@ def reason_type(reason: str) -> str:
 
 
 def select(cards: list[Card], per_topic: int, max_total: int,
-           practice: bool = False):
+           practice: bool = False,
+           records: list[tuple[int, str, str]] | None = None):
     """Return (entries, stats) -- see the axis table above for what each entry is for."""
-    flagged = flagged_reasons(cards, practice=practice)
+    flagged = flagged_reasons(cards, practice=practice, records=records)
     media_ids = [i for i, c in enumerate(cards, 1) if c.get("media")]
     tz = {i for i, c in enumerate(cards, 1) if is_tier_zero(c)}
     topic_of = {i: str(c.get("topic") or "untopiced") for i, c in enumerate(cards, 1)}

@@ -40,7 +40,7 @@ These are deliberate, not forgotten:
 - A cloze blank whose answer also appears in the front is an error. Parsing fails open, so an unclear front cannot stop a build for the wrong reason.
 - Two deck profiles share one pipeline: `goal: concept` (default; base + concept gates) and `goal: practice` (base structural gates only; recognition/MCQ or production; no KC cap). The existing `goal` intake field carries the choice; there is no new flag.
 - A concept `kcs.md` requires `type`. Budget-2 families (`concept`, `mechanism`, `condition`, `procedure`, `derivation`) error on a single card; budget-1 families may stay single when `why` is a value case. More than half fact/formula/definition KCs across more than one topic is a fact-index error. The old 1:1 count warning is gone; no filler.
-- `Ceiling: N` is enforced at concept build. A missing budget or an unjustified overrun is refused; `Over-ceiling: <reason>` under Scope is the explicit escape. Drafts keep `--allow-missing-artifacts`.
+- `Ceiling: N` is enforced at concept build. A missing budget or an unjustified overrun is refused; `Over-ceiling: <reason>` under Scope is the explicit escape. A draft may omit missing artifacts with `--allow-missing-artifacts`, but review and budget checks still apply.
 - A concept deck above the type-aware KC budget is refused: one core card per KC, plus one extra for a distinct decision in a budget-2 family. The budget derives from type (32 KCs: 27 concept + 5 procedure = 64; no hardcoded 64); practice reports `n/a (practice)`.
 - The validator is split into `check_structure` (base) and `concept_checks` (additive); `check_cards` composes them. `build_apkg --practice` is internal and uses only the base layer. Practice `Ceiling` counts examples/decisions, not cards.
 - Intake is inference-first: no question by default; at most one only when two materially different decks remain. The defaults are high-yield, concept, and images on when figures exist. Existing `.apkg`/live decks are normalized user inputs, not auto-ignored; route them to merge, revision, or explicit ignore from the prompt. "comprehensive" does not force a question.
@@ -48,11 +48,22 @@ These are deliberate, not forgotten:
 - `pipeline.py` prints warning categories (`warn-mix`) and KC shape, and `gates.json` carries `warn_categories`, `kc_shape`, and a `review_packet_sha`; reports name warning kinds and the snapshot. A SPLIT must add a card or name the existing card that owns the dropped decision; narrowing or re-angling is not a merge/split.
 - Practice MCQ options are one per line: the renderer inserts a visible break before option labels, and two options sharing a line is a hard structural error.
 - Math-only source lines auto-promote to display blocks; display `\tfrac` becomes `\dfrac`; complex inline math in prose warns and suggests a `$$...$$` block or `aligned` layout.
-- Parallel human/adversarial review is allowed when scope, KCs, priorities, and card set are stable. If human feedback changes any of those, the in-flight adversarial pass is stale and a fresh pass runs on the final deck. Every human comment, including score 2–4 comments and diagram requests, is an action; media requests attach a source image or state that none exists.
+- Parallel human/adversarial review is allowed when scope, KCs, priorities, and card set are stable. If human feedback changes any of those, the in-flight adversarial pass is stale and a fresh pass runs on the final deck. Every human comment is read; score 2–4 comments are recorded in `notes` and reported, not turned into a separate gate. A media request attaches a source image or states that none exists.
 - `cardid.load_cards` reports malformed JSONL with the exact file, line, and column; `pipeline.py`, `build_apkg.py`, and `validate_cards.py` surface that as a normal error. Ad-hoc Python/sed patching of cards remains forbidden.
 - The adversarial reviewer returns an action per card (`MERGE`/`REANGLE`/`CUT`/`SPLIT`/`ADD ANCHOR`), and the report names what was applied.
 - `pipeline.py` prints a `budget` line, records it in `gates.json`, and marks an unjustified overrun `BLOCKED`.
 - A first-generation build requires the review server/packet before the adversarial pass; human and adversarial review may run in parallel on a stable snapshot. Scope/KC/priority/card-set changes require a fresh pass on the final deck; only the caller can set `review: no review`. Bold `**Ceiling:**`/`**Over-ceiling:**` lines parse.
+
+### Maintainability pass
+
+- `validate_deck` computes the deck findings once; `check_structure` and `check_cards` are thin wrappers, and triage consumes the same records instead of recomputing the checks.
+- `roi_report.analyze` returns structured data and `render` prints it; the pipeline no longer generates text and regex-parses it back.
+- The review page shows the 1–5 score and the recall flag together, in one `review_feedback.jsonl`; `--ask recall` and the second log are gone (old logs stay readable).
+- Review actions use one canonical vocabulary (`keep`, `merge`, `reangle`, `cut`, `split`, `add_anchor`); old score-1 labels remain aliases. A recall `false` requires an action like score 1, and score 2–4 comments go in `notes`.
+- `evaluate_budget` is the one Ceiling/KC-budget decision; `--allow-missing-artifacts` skips only missing artifacts, and `review_done` must carry at least one scored card.
+- The pipeline validates once and passes `--validated` to the builder; a direct `build_apkg` run still validates itself.
+- Legacy `scope_gate.md`, `authoring_ledger.md`, and `review_actions.md` parsing lives in `legacy.py`; `cardid.card_source` owns the `source`/`source_ref` fallback.
+- Prose keeps point-of-use reminders but has one canonical owner and one canonical wording table; the operational contradictions (review vocabulary, score 5, recall, gate order, media defaults, symbol severity) are removed.
 
 ### Docs
 

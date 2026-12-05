@@ -30,7 +30,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from cardid import load_cards
+from cardid import card_source, load_cards
 from validate_cards import similar_answer_pairs
 
 # Exam weights are deliberately NOT baked in. A hardcoded table only ever matches the
@@ -128,11 +128,10 @@ def topic_of(c) -> str:
     return str(c.get("topic") or "untopiced")
 
 
-def report(cards, weights=None, as_json=False) -> str:
+def analyze(cards, weights=None) -> dict:
+    """One ROI analysis: coverage, bundles, restatement, cost, anchors, media."""
     weights = weights or {}
     n = len(cards)
-
-    # ---- coverage by topic (weighted only if the caller supplied weights) ----
     ch = Counter(topic_of(c) for c in cards)
     media_ch = Counter(topic_of(c) for c in cards if c.get("media"))
     coverage = []
@@ -142,7 +141,6 @@ def report(cards, weights=None, as_json=False) -> str:
         coverage.append((k, ch[k], got, want, (got / want) if want else None,
                          media_ch[k]))
 
-    # ---- bundle candidates --------------------------------------------------
     bundles, keep_chunks = [], []
     for i, c in enumerate(cards, 1):
         items = items_in_back(c["back"])
@@ -151,9 +149,6 @@ def report(cards, weights=None, as_json=False) -> str:
         (keep_chunks if always_together(c["front"], c["back"]) else bundles).append(
             (i, items, c["topic"]))
 
-    cost = cost_fn(cards)
-    rep = repeated_content(cards)
-
     anchors = []
     for i, c in enumerate(cards, 1):
         if c.get("tier_zero") or re.search(
@@ -161,16 +156,36 @@ def report(cards, weights=None, as_json=False) -> str:
                 c["front"], re.I):
             anchors.append((i, c["front"][:70]))
 
-    if as_json:
-        return json.dumps({
-            "cards": n,
-            "coverage": coverage,
-            "bundle_candidates": bundles,
-            "keep_together": keep_chunks,
-            "restatement": [(k, w, wh) for k, w, wh in rep],
-            "costliest": cost[:12],
-            "anchors": anchors,
-        }, indent=2, default=str) + "\n"
+    media_refs = sum(len(c.get("media") or []) for c in cards)
+    media_unique = len({m.get("file") if isinstance(m, dict) else str(m)
+                        for c in cards for m in (c.get("media") or [])})
+    return {
+        "cards": n,
+        "weights": weights,
+        "topic_counts": dict(ch),
+        "coverage": coverage,
+        "bundle_candidates": bundles,
+        "keep_together": keep_chunks,
+        "restatement": repeated_content(cards),
+        "costliest": cost_fn(cards)[:12],
+        "anchors": anchors,
+        "media_cards": sum(media_ch.values()),
+        "media_refs": media_refs,
+        "media_unique": media_unique,
+        "no_media": sorted(k for k in ch if not media_ch[k]),
+    }
+
+
+def render(data: dict) -> str:
+    """Render an `analyze` result as the compact text report."""
+    n = data["cards"]
+    weights = data["weights"]
+    coverage = data["coverage"]
+    bundles = data["bundle_candidates"]
+    keep_chunks = data["keep_together"]
+    rep = data["restatement"]
+    cost = data["costliest"]
+    anchors = data["anchors"]
 
     out = io.StringIO()
 
@@ -203,13 +218,10 @@ def report(cards, weights=None, as_json=False) -> str:
             w = f"{want*100:.0f}%" if want else "-"
             line += f"{w:>9}   {verdict}"
         p(line)
-    no_media = sorted(k for k in ch if not media_ch[k])
-    media_refs = sum(len(c.get("media") or []) for c in cards)
-    media_unique = len({m.get("file") if isinstance(m, dict) else str(m)
-                        for c in cards for m in (c.get("media") or [])})
-    p(f"\nMEDIA: {sum(media_ch.values())}/{n} cards, {media_refs} refs / "
-      f"{media_unique} unique files"
-      + (f"; topics without images: {', '.join(no_media)}" if no_media else ""))
+    p(f"\nMEDIA: {data['media_cards']}/{n} cards, "
+      f"{data['media_refs']} refs / {data['media_unique']} unique files"
+      + (f"; topics without images: {', '.join(data['no_media'])}"
+         if data["no_media"] else ""))
 
     CAP = 8
     p(f"\nRESTATEMENT FLAGS — {len(rep)} total (candidates, not verdicts)")
@@ -248,6 +260,12 @@ def report(cards, weights=None, as_json=False) -> str:
     return out.getvalue()
 
 
+def report(cards, weights=None, as_json=False) -> str:
+    data = analyze(cards, weights)
+    if as_json:
+        return json.dumps(data, indent=2, default=str) + "\n"
+    return render(data)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cards_json")
@@ -282,7 +300,7 @@ def main():
         c = cards[args.show - 1]
         print(f"card {args.show}  layer={c.get('layer', '?')}  "
               f"topic={c.get('topic', '?')}  "
-              f"source={c.get('source') or c.get('source_ref', '')}")
+              f"source={card_source(c)}")
         print(f"\nFRONT\n{c.get('front', '')}\n\nBACK\n{c.get('back', '')}")
         return 0
 

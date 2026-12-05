@@ -7,7 +7,7 @@ front/back. Ambiguity is reported, never guessed.
 from __future__ import annotations
 
 import deck_context as dc
-from cardid import card_hash, load_cards
+from cardid import card_hash, load_cards, normalize_tag
 from dossier.model import now, state_index
 from dossier.store import write_json
 
@@ -56,7 +56,7 @@ def _rendered(card: dict, current: dict | None, model_name: str) -> dict:
 
 
 def _tag(value) -> str:
-    return str(value).strip().lower().replace(" ", "_").replace("&", "and")
+    return normalize_tag(value)
 
 
 def _tags(card: dict) -> list[str]:

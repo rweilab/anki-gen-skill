@@ -18,7 +18,6 @@ hard import for every caller of this module, including `build_native`.
 import argparse
 import hashlib
 import random
-import re
 import sys
 from pathlib import Path
 
@@ -26,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Identity lives in cardid.py, so the builder, the review server and triage.py all
 # agree on what a card *is* by construction rather than by convention. Re-exported
 # here because build_native.py calls build_apkg.card_hash.
-from cardid import card_hash, load_cards   # noqa: E402,F401
+from cardid import card_hash, load_cards, normalize_tag  # noqa: E402,F401
 from schema_types import Card              # noqa: E402
 
 # L3 and Procedure share the last rank: neither is reliably "easier", so keep
@@ -38,7 +37,7 @@ REPEAT_PENALTY = 0.35
 
 
 def _tag_key(value) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(value).lower()).strip("_")
+    return normalize_tag(value)
 
 
 def _same_stem(a: str, b: str) -> bool:
@@ -181,6 +180,7 @@ def main() -> int:
                          "(e.g. SCHOOL::CIRCUITS::OPAMPS)")
     ap.add_argument("--allow-invalid", action="store_true",
                     help="build despite validate_cards.py errors (diagnosis only)")
+    ap.add_argument("--validated", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--practice", action="store_true",
                     help="base structural checks only (practice deck)")
     ap.add_argument("--media", action="store_true",
@@ -217,8 +217,9 @@ def main() -> int:
     cards = study_order(cards, depths)
 
     # The build path cannot see a bad front or a leaked delimiter, so the static
-    # checks stop it by default. --allow-invalid is for diagnosis, not delivery.
-    if not args.allow_invalid:
+    # checks stop it by default. The pipeline passes --validated after its gates;
+    # --allow-invalid is for diagnosis, not delivery.
+    if not args.allow_invalid and not args.validated:
         from validate_cards import check_cards, check_structure
         errs, _, _ = check_structure(cards) if args.practice else check_cards(cards)
         if errs:

@@ -28,8 +28,8 @@ own display block or simplify it. The warning is not a gate, but the final repor
 
 **Subscripts and superscripts are MathJax, not underscores.** Write `$P_{0}$`, `$v_{0y}$`,
 `$A_{1}$`; use `\text{}` for descriptive words: `$\rho_{\text{oil}}$`, `$V_{\text{disp}}$`.
-Bare `P_0`, `ρ_obj`, or `V_{sphere}` warns; `Vsphere` is a review defect. Code spans render
-literally: never write `` `$C$` `` when you mean `$C$`.
+Bare `P_0`, `ρ_obj`, `V_{sphere}`, or `Vsphere` is a defect: the validator warns and review rejects
+it. Code spans render literally: never write `` `$C$` `` when you mean `$C$`.
 
 **Section labels get their own paragraph.** Put a blank line before `**Why:**`,
 `**Glossary:**`, `**Symbols:**`, `**Next:**`, and similar sections. The renderer also splits

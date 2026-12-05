@@ -9,7 +9,7 @@ Segment source material into atomic concepts and classify each.
 
 **Input:** read `sources.md`/`transcripts.md` once in full (single-source `.md` for diagnosis;
 per-source only for a later narrow check), course context, and `media/` if on. Classify broadly;
-the scope gate filters. Read `intake.md` § Scope first.
+the intake scope filters. Read `intake.md` § Scope first.
 
 **Task:** (1) identify the course domain; (2) segment into atomic concepts explicitly present in
 the source; (3) classify each with `layer` (L1/L2/L3/Procedure), `topic`, `objects`, `type`
@@ -28,7 +28,8 @@ Method/next-step problem fronts are Procedure cards, not exclusions. Scope is th
 
 **Every concept has:** `source`, `layer`, `topic`, `type`, `objects` (0–2, may be `[]`).
 
-**Output only a JSON array:**
+**Output only a JSON array** (a working array, not a `cards.jsonl` write; authoring.md owns the
+write schema):
 
 ```json
 [

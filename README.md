@@ -2,7 +2,7 @@
 
 Turn PDFs, lecture slides, notes, homework, and videos into evidence-based Anki decks, then proofread, score, and comment on the cards in a local review page before importing.
 
-It runs in opencode and builds an `.apkg` that you import into Anki Desktop.
+It runs as an agent skill (opencode, Claude Code, or another harness) and builds an `.apkg` that you import into Anki Desktop.
 
 ## Prerequisites
 
@@ -62,6 +62,8 @@ Check the connection with:
 ```bash
 python3 ~/.claude/skills/anki-gen/scripts/anki_connect.py
 ```
+
+If you installed with `ANKI_GEN_SKILLS_DIR`, use that directory instead of `~/.claude/skills`.
 
 ## Privacy
 

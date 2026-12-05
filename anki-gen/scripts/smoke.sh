@@ -64,8 +64,8 @@ pass() { printf 'ok    %s\n' "$1"; }
 hint_for() {
   case "$1" in
     *validate_cards*)
-      echo "Hint: python3 \"$SCRIPTS/validate_cards.py\" \"$WORK/cards.json\" --json"
-      echo "      inspect the failing card in $WORK/cards.json"
+      echo "Hint: python3 \"$SCRIPTS/validate_cards.py\" \"$WORK/cards.jsonl\" --json"
+      echo "      inspect the failing card in $WORK/cards.jsonl"
       ;;
     *build_apkg*|*validate_apkg*|*merge*|*downscale*|*media*)
       echo "Hint: inspect $WORK; try: python3 \"$SCRIPTS/doctor.py\""
@@ -76,7 +76,7 @@ hint_for() {
       echo "      the server self-exits on /finish or idle timeout"
       ;;
     *triage*|*plan*)
-      echo "Hint: python3 \"$SCRIPTS/triage.py\" \"$WORK/cards.json\" --json"
+      echo "Hint: python3 \"$SCRIPTS/triage.py\" \"$WORK/cards.jsonl\" --json"
       ;;
     *packet*|*hardening*|*assert*|*render*|*cloze*|*feedback*)
       echo "Hint: rerun the failing Python block or: python3 tests/hardening.py"
@@ -110,14 +110,12 @@ fail() {
 }
 
 
-cat > "$WORK/cards.json" <<'JSON'
-[
-  {"front":"What does this smoke test verify?","back":"**Why:** that validate, triage, build, import and the review page all run end to end.","layer":"L2","topic":"Smoke","objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.1"},
-  {"front":"In vacuum, light travels at what speed (symbol and approximate value)?","back":"$c \\approx 3\\times10^8$ m/s.","layer":"L1","topic":"Smoke","objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.2"},
-  {"front":"A body-centred cell has {{c1::2}} atoms per unit cell.","back":"Eight corners at 1/8 plus one interior atom.","layer":"L1","topic":"Smoke","cloze":true,"objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.3"},
-  {"front":"Which diagram shows the unit cell?","back":"The one with the labelled corners.","layer":"L2","topic":"Smoke","objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.4","media":[{"file":"media/pixel.png","side":"back","caption":"pixel","source":"smoke"}]}
-]
-JSON
+cat > "$WORK/cards.jsonl" <<'JSONL'
+{"front":"What does this smoke test verify?","back":"**Why:** that validate, triage, build, import and the review page all run end to end.","layer":"L2","topic":"Smoke","objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.1"}
+{"front":"In vacuum, light travels at what speed (symbol and approximate value)?","back":"$c \\approx 3\\times10^8$ m/s.","layer":"L1","topic":"Smoke","objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.2"}
+{"front":"A body-centred cell has {{c1::2}} atoms per unit cell.","back":"Eight corners at 1/8 plus one interior atom.","layer":"L1","topic":"Smoke","cloze":true,"objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.3"}
+{"front":"Which diagram shows the unit cell?","back":"The one with the labelled corners.","layer":"L2","topic":"Smoke","objects":["smoke_test"],"deck":"SMOKE::TEST","source":"smoke p.4","media":[{"file":"media/pixel.png","side":"back","caption":"pixel","source":"smoke"}]}
+JSONL
 
 python3 - "$WORK/media/pixel.png" <<'PY'
 import base64, pathlib, sys
@@ -126,7 +124,7 @@ p.write_bytes(base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="))
 PY
 
-python3 "$SCRIPTS/validate_cards.py" "$WORK/cards.json" >/dev/null || fail "validate_cards"
+python3 "$SCRIPTS/validate_cards.py" "$WORK/cards.jsonl" >/dev/null || fail "validate_cards"
 python3 "$ROOT/scripts/changelog_check.py" || fail "changelog/version"
 pass "changelog/version"
 
@@ -201,8 +199,8 @@ root = Path(sys.argv[1])
 bad = []
 maint = (root / "MAINTAINERS.md").read_text()
 deprecated = set()
-if "## Deprecations" in maint:
-    block = maint.split("## Deprecations", 1)[1].split("\n## ", 1)[0]
+if "## Legacy support and deprecations" in maint:
+    block = maint.split("## Legacy support and deprecations", 1)[1].split("\n## ", 1)[0]
     deprecated = set(re.findall(r"`([^`]+\.(?:md|py|sh))`", block))
 for md in root.rglob("*.md"):
     text = md.read_text()
@@ -294,7 +292,7 @@ python3 "$SCRIPTS/media_index.py" "$WORK/does-not-exist" >/dev/null 2>&1 \
   && fail "media_index accepted a missing directory"
 python3 "$SCRIPTS/cardid.py" --help >/dev/null || fail "cardid.py rejected --help"
 python3 "$SCRIPTS/cardid.py" >/dev/null 2>&1 && fail "cardid.py accepted no path"
-python3 "$SCRIPTS/pipeline.py" --cards "$WORK/cards.json" --gates-only --build \
+python3 "$SCRIPTS/pipeline.py" --cards "$WORK/cards.jsonl" --gates-only --build \
   --out "$WORK/no-deck" --out-apkg "$WORK/no-deck.apkg" >/dev/null 2>&1 \
   && fail "pipeline built without --deck-name"
 printf 'not a package\n' > "$WORK/fake.apkg"
@@ -308,7 +306,7 @@ grep -q "Traceback" "$WORK/fake.err" \
   && fail "validate_apkg dumped a traceback for a non-package"
 pass "CLI guards"
 
-python3 "$SCRIPTS/triage.py" "$WORK/cards.json" -o "$WORK/review_plan.json" \
+python3 "$SCRIPTS/triage.py" "$WORK/cards.jsonl" -o "$WORK/review_plan.json" \
   --per-topic 1 --max 3 >/dev/null || fail "triage"
 python3 - "$WORK/review_plan.json" <<'PY' || fail "triage did not report media"
 import json, sys
@@ -325,7 +323,7 @@ p["entries"][0]["hash"] = "deadbeef" * 4
 json.dump(p, open(sys.argv[2], "w"))
 PY
 status=0
-python3 "$SCRIPTS/review_server.py" --cards "$WORK/cards.json" \
+python3 "$SCRIPTS/review_server.py" --cards "$WORK/cards.jsonl" \
   --plan "$WORK/stale_plan.json" --out "$WORK/stale_feedback.jsonl" \
   --done-file "$WORK/stale_done" --idle-timeout 0.1 --port 0 \
   >"$WORK/stale.out" 2>"$WORK/stale.err" || status=$?
@@ -333,7 +331,7 @@ python3 "$SCRIPTS/review_server.py" --cards "$WORK/cards.json" \
 grep -q "out of date" "$WORK/stale.err" || fail "stale plan abort did not explain"
 pass "stale review plan aborts"
 
-python3 "$SCRIPTS/build_apkg.py" "$WORK/cards.json" "$WORK/smoke.apkg" \
+python3 "$SCRIPTS/build_apkg.py" "$WORK/cards.jsonl" "$WORK/smoke.apkg" \
   --deck-name "SMOKE::TEST" --media --media-root "$WORK" \
   >/dev/null || fail "build_apkg"
 pass "build_apkg (media)"
@@ -342,7 +340,7 @@ python3 "$SCRIPTS/validate_apkg.py" "$WORK/smoke.apkg" >/dev/null || fail "valid
 pass "validate_apkg (real import)"
 
 # Media is opt-in: the same deck without --media must carry no files at all.
-python3 "$SCRIPTS/build_apkg.py" "$WORK/cards.json" "$WORK/plain.apkg" \
+python3 "$SCRIPTS/build_apkg.py" "$WORK/cards.jsonl" "$WORK/plain.apkg" \
   --deck-name "SMOKE::TEST" >/dev/null || fail "text-only build"
 python3 - "$WORK/plain.apkg" <<'PY' || fail "text-only build bundled media"
 import json, sys, zipfile
@@ -377,7 +375,7 @@ PY
 pass "over-cap image is downscaled"
 
 # Merge must be idempotent AND must not add a second copy of the notetypes.
-python3 "$SCRIPTS/build_apkg.py" "$WORK/cards.json" "$WORK/merged.apkg" \
+python3 "$SCRIPTS/build_apkg.py" "$WORK/cards.jsonl" "$WORK/merged.apkg" \
   --deck-name "SMOKE::TEST" --merge-existing "$WORK/smoke.apkg" >/dev/null || fail "merge"
 python3 - "$WORK/smoke.apkg" "$WORK/merged.apkg" <<'PY' || fail "merge added duplicate notetypes"
 import sqlite3, sys, tempfile, zipfile
@@ -418,7 +416,7 @@ assert 3 <= p["media_shown"] <= 8, p["media_shown"]
 PY
 pass "media review is a bounded cross-section"
 
-python3 "$SCRIPTS/review_server.py" --cards "$WORK/cards.json" \
+python3 "$SCRIPTS/review_server.py" --cards "$WORK/cards.jsonl" \
   --media-root "$WORK" --plan "$WORK/review_plan.json" --out "$WORK/feedback.jsonl" \
   --idle-timeout 0.1 --port 0 >"$WORK/server.log" 2>&1 &
 server_pid=$!
@@ -471,12 +469,16 @@ fi
 curl -s -m 3 -X POST -H 'Content-Type: application/json' \
   --data '{"n":1,"i":1,"score":1,"comment":"too easy"}' \
   "${URL%/}/feedback" >/dev/null || fail "POST /feedback"
+curl -s -m 3 -X POST -H 'Content-Type: application/json' \
+  --data '{"n":2,"i":2,"recall":false}' \
+  "${URL%/}/feedback" >/dev/null || fail "POST /feedback recall"
 python3 - "$WORK/feedback.jsonl" <<'FEEDBACK' || fail "feedback row was not stored"
 import json, sys
 rows = [json.loads(x) for x in open(sys.argv[1]) if x.strip()]
 assert any(r.get("score") == 1 and r.get("comment") == "too easy" for r in rows), rows
+assert any(r.get("recall") is False for r in rows), rows
 FEEDBACK
-pass "POST /feedback stores a row"
+pass "POST /feedback stores score and recall rows"
 
 code="$(curl -s -m 3 -o /dev/null -w '%{http_code}' -X POST \
   -H 'Origin: https://evil.example' -H 'Content-Type: application/json' \
@@ -503,34 +505,6 @@ fi
 kill -0 "$server_pid" 2>/dev/null && fail "review server did not self-exit"
 server_pid=""
 pass "review server self-exited"
-
-python3 "$SCRIPTS/review_server.py" --cards "$WORK/cards.json"   --plan "$WORK/review_plan.json" --out "$WORK/review_recall.jsonl"   --done-file "$WORK/recall_done" --ask recall --idle-timeout 0.1 --port 0   >"$WORK/recall_server.log" 2>&1 &
-recall_pid=$!
-i=0
-while [ "$i" -lt 25 ]; do
-  RECALL_URL="$(grep -oE 'http://127\.0\.0\.1:[0-9]+/' "$WORK/recall_server.log" 2>/dev/null | head -1 || true)"
-  [ -n "$RECALL_URL" ] && break
-  sleep 0.2
-  i=$((i + 1))
-done
-[ -n "$RECALL_URL" ] || fail "recall review server did not print a URL"
-curl -s -m 3 "$RECALL_URL" | grep -q 'const MODE = "recall"' || fail "recall mode page marker"
-curl -s -m 3 -X POST -H 'Content-Type: application/json'   --data '{"n":1,"i":1,"recall":false}' "${RECALL_URL%/}/feedback" >/dev/null || fail "recall feedback POST"
-curl -s -m 3 -X POST "${RECALL_URL%/}/finish" >/dev/null 2>&1 || true
-python3 - "$WORK/review_recall.jsonl" <<'RECALL'
-import json, sys
-rows = [json.loads(x) for x in open(sys.argv[1]) if x.strip()]
-assert any(r.get("recall") is False for r in rows), rows
-RECALL
-i=0
-while [ "$i" -lt 25 ]; do
-  kill -0 "$recall_pid" 2>/dev/null || break
-  sleep 0.2
-  i=$((i + 1))
-done
-kill -0 "$recall_pid" 2>/dev/null && fail "recall review server did not self-exit"
-recall_pid=""
-pass "recall-mode review stores a false row"
 
 python3 "$ROOT/tests/hardening.py" || fail "hardening checks"
 pass "hardening checks"

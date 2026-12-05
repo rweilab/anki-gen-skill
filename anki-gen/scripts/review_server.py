@@ -39,7 +39,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cardid import card_hash, load_cards                 # noqa: E402
+from cardid import card_hash, card_source, load_cards      # noqa: E402
 from render import to_html, with_source, CSS  # noqa: E402
 from build_apkg import normalize_objects      # noqa: E402
 from schema_types import Card, FeedbackRow, PlanEntry  # noqa: E402
@@ -127,7 +127,7 @@ def render_cards(cards: list[Card], plan_entries: list[PlanEntry] | None = None,
         e = plan_entries[n - 1] if plan_entries else None
         layer = str(c.get("layer", ""))
         topic = str(c.get("topic", ""))
-        source = str(c.get("source") or c.get("source_ref") or "")
+        source = card_source(c)
         source_url = str(c.get("source_url") or "")
         meta = META.format(topic=html.escape(topic))
         objects = [str(o) for o in (c.get("objects") or [])]
@@ -324,9 +324,6 @@ APP_CSS = """
    sheet at --panel would have left the card almost flush with its own frame. */
 :root[data-theme="dark"] .sheet{background:var(--bg);border-color:var(--border)}
 *{box-sizing:border-box}
-/* `.scores{display:flex}` below would otherwise beat the UA's [hidden] rule, so the
-   hidden panels (the recall question in scale mode, and vice versa) would show. */
-[hidden]{display:none!important}
 html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
   font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
   /* Text is sized in rem, so it follows the reader's browser font-size setting rather than
@@ -426,8 +423,8 @@ main{display:flex;flex-direction:column;overflow:hidden}
 .scores button[data-k="3"][data-on="1"]{background:var(--yellow)}
 .scores button[data-k="4"][data-on="1"]{background:var(--orange)}
 .scores button[data-k="5"][data-on="1"]{background:var(--red)}
-/* --ask recall: the binary rule-9 question, in place of the 1-5 scale. Same
-   button treatment so the page does not change shape between modes. */
+/* The recall question sits beside the 1-5 scale, not in a separate mode:
+   difficulty and recallability are different axes. */
 .recall{display:flex;gap:6px;flex-wrap:wrap}
 .recall button{border:1px solid var(--border-strong);background:var(--panel);color:var(--fg);
   border-radius:6px;padding:7px 14px;cursor:pointer;font-size:0.8125rem;line-height:1.25;
@@ -485,14 +482,9 @@ const el = (s) => document.querySelector(s);
 // tooltip, so it has to exist in the browser as well as in Python.
 const LAYER_WORDS = {L1:'Recall', L2:'Understanding', L3:'Boundary', Procedure:'Procedure'};
 const layer_word = (code) => LAYER_WORDS[code] || code;
-// Two modes. 'scale' is the 1-5 difficulty/keep scale. 'recall' replaces it with
-// the binary rule-9 question: could you answer this without working it out?
-//
-// They are different axes and the difference is the point -- a card can be hard
-// AND perfectly recallable, so "how hard was that?" cannot see a front that asks
-// for a computed value. The recallability test is the highest-stakes rule and this
-// is its only enforcement.
-const RECALL = MODE === 'recall';
+// The 1-5 scale and the binary recall question are separate axes and are shown
+// together: a card can be hard AND perfectly recallable, so "how hard was that?"
+// cannot see a front that asks for a computed value.
 let cur = 0, flipped = false;
 
 // Same identity order as Store.row_key: hash, note number, then old index.
@@ -503,7 +495,7 @@ function cardKey(c){
 function allMarked(){
   return CARDS.every(c=>{
     const r = STATE[cardKey(c)] || {};
-    return RECALL ? typeof r.recall === 'boolean' : r.score != null;
+    return r.score != null;
   });
 }
 
@@ -534,17 +526,14 @@ function paint(){
   // index button's tooltip instead (see buildIndex), where it costs no height.
   const r = STATE[cardKey(CARDS[cur])] || {};
   el('#comment').value = r.comment || '';
-  if (RECALL) {
-    document.querySelectorAll('.recall button').forEach(b=>{
-      b.dataset.on = (r.recall === (b.dataset.r === '1')) ? '1' : '0';
-    });
-  } else {
-    // Scoring 4 changes nothing about the layout: the comment box and the nav buttons
-    // stay exactly where they are, so the row of controls never moves under the cursor.
-    document.querySelectorAll('.scores button').forEach(b=>{
-      b.dataset.on = (String(r.score) === b.dataset.k) ? '1' : '0';
-    });
-  }
+  // Scoring 4 changes nothing about the layout: the comment box and the nav buttons
+  // stay exactly where they are, so the row of controls never moves under the cursor.
+  document.querySelectorAll('.scores button').forEach(b=>{
+    b.dataset.on = (String(r.score) === b.dataset.k) ? '1' : '0';
+  });
+  document.querySelectorAll('.recall button').forEach(b=>{
+    b.dataset.on = (r.recall === (b.dataset.r === '1')) ? '1' : '0';
+  });
   document.querySelectorAll('.idx button').forEach(b=>{
     b.dataset.cur = (Number(b.dataset.i) === cur) ? '1' : '0';
   });
@@ -577,12 +566,11 @@ function save(){
   const r = STATE[cardKey(CARDS[cur])] || {};
   const row = {i: cur, n: CARDS[cur].n, hash: CARDS[cur].hash,
                topic: CARDS[cur].topic,
-               // Both verdict fields are written on every row, one of them null, so
-               // a reader of the log never has to know which mode produced a row in
-               // order to know what it means: `score` is null in recall mode, and
-               // `recall` is null under the ordinary 1-5 scale. There is no `reason`
-               // field: the dropdown that used to feed it was removed, and a card's
-               // comment is where the explanation goes now.
+               // Both verdict fields are written on every row, so a reader of the log
+               // never has to know which control produced a row: `score` and `recall`
+               // are independent, and either can be null until answered. There is no
+               // `reason` field: the dropdown that used to feed it was removed, and a
+               // card's comment is where the explanation goes now.
                score: r.score ?? null,
                recall: r.recall ?? null,
                comment: el('#comment').value || null, cloze: CARDS[cur].cloze};
@@ -590,15 +578,10 @@ function save(){
   fetch('/feedback', {method:'POST', headers:{'Content-Type':'application/json'},
                       body: JSON.stringify(row)}).catch(()=>{});
   const b = document.querySelector('.idx button[data-i="'+cur+'"]');
-  if (b) {
-    b.dataset.s = RECALL
-      ? (r.recall === true ? '1' : r.recall === false ? '5' : '')
-      : (r.score ? String(r.score) : '');
-  }
+  if (b) b.dataset.s = r.score ? String(r.score) : '';
 }
 
 function score(k){
-  if (RECALL) return;
   const r = STATE[cardKey(CARDS[cur])] || {};
   r.score = k; STATE[cardKey(CARDS[cur])] = r;
   save();
@@ -681,9 +664,9 @@ document.addEventListener('keydown', (e)=>{
   // purpose: that block already returned, so ctrl+Enter still commits the comment.
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === ' ') { e.preventDefault(); flip(); }
-  else if (RECALL && (e.key === 'y' || e.key === '1')) { answerRecall(true); }
-  else if (RECALL && (e.key === 'n' || e.key === '2')) { answerRecall(false); }
-  else if (!RECALL && e.key >= '1' && e.key <= '5') { score(Number(e.key)); }
+  else if (e.key === 'y') { answerRecall(true); }
+  else if (e.key === 'n') { answerRecall(false); }
+  else if (e.key >= '1' && e.key <= '5') { score(Number(e.key)); }
   else if (e.key === 'ArrowRight') { go(1); }
   else if (e.key === 'ArrowLeft') { go(-1); }
   // Up/down move a whole row of the index, so a long deck is a handful of presses.
@@ -706,7 +689,7 @@ document.addEventListener('keydown', (e)=>{
 
 function finish(){
   save();
-  el('#sum-body').innerHTML = RECALL ? recallSummary() : scaleSummary();
+  el('#sum-body').innerHTML = scaleSummary() + recallSummary();
   el('#overlay').classList.add('on');
 }
 
@@ -823,13 +806,8 @@ function toggleTheme(){
   applyTheme();
 }
 
-// Which question is on screen was decided by the server (--ask), so the panel that
-// does not apply is hidden HERE, at startup. Both panels have to be in the template
-// for the CSS to style them, and hiding the inapplicable one at render time is
-// exactly what made the score buttons disappear entirely: they were marked hidden in
-// the HTML and nothing ever unhid them in the mode that needs them.
-el('#scale').hidden = RECALL;
-el('#recallbox').hidden = !RECALL;
+// Both panels are always visible: the score and the recall question are separate
+// axes, and the reviewer answers each independently.
 
 applyTheme();
 buildIndex();
@@ -910,19 +888,18 @@ __KEYS__
   <div class="controls">
     <div class="bar"><i id="barfill"></i></div>
 __LEAD__
-    <div class="scores" id="scale" hidden>
+    <div class="scores" id="scale">
       <button data-k="1" onclick="score(1)"><b>1</b>Easy</button>
       <button data-k="2" onclick="score(2)"><b>2</b>Medium</button>
       <button data-k="3" onclick="score(3)"><b>3</b>Hard</button>
       <button data-k="4" onclick="score(4)"><b>4</b>Beyond me</button>
       <button data-k="5" onclick="score(5)"><b>5</b>Reject</button>
     </div>
-    <!-- Recall mode. The question is deliberately about ANSWERING, not about
-         difficulty: a card can be hard and still perfectly recallable, so the
-         1-5 scale cannot see a front that quietly demands a computation. -->
-    <div class="recall" id="recallbox" hidden>
-      <button data-r="1" onclick="answerRecall(true)"><b>Y / 1</b>Yes — from memory, without working it out</button>
-      <button data-r="0" onclick="answerRecall(false)"><b>N / 2</b>No — I would have to work it out</button>
+    <!-- The recall question is deliberately about ANSWERING, not about difficulty:
+         a card can be hard and still perfectly recallable. -->
+    <div class="recall" id="recallbox">
+      <button data-r="1" onclick="answerRecall(true)"><b>Y</b>Yes — from memory, without working it out</button>
+      <button data-r="0" onclick="answerRecall(false)"><b>N</b>No — I would have to work it out</button>
     </div>
     <div class="comment">
       <textarea id="comment" placeholder="Comment (c) — optional. Enter or Esc leaves the box."
@@ -955,7 +932,6 @@ __LEAD__
 <script>
 const CARDS = __CARDS__;
 const STATE = __STATE__;
-const MODE = __MODE__;
 </script>
 <script>
 __APP_JS__
@@ -971,8 +947,8 @@ __APP_JS__
 KEYS_SCALE = """    <span class="k"><kbd>1</kbd>&ndash;<kbd>5</kbd></span><span class="l">score</span>
 """
 
-KEYS_RECALL = """    <span class="k"><kbd>y</kbd>/<kbd>1</kbd></span><span class="l">yes</span>
-    <span class="k"><kbd>n</kbd>/<kbd>2</kbd></span><span class="l">no</span>
+KEYS_RECALL = """    <span class="k"><kbd>y</kbd></span><span class="l">recall yes</span>
+    <span class="k"><kbd>n</kbd></span><span class="l">recall no</span>
 """
 
 KEYS_REST = """    <span class="k"><kbd>space</kbd></span><span class="l">flip</span>
@@ -982,24 +958,17 @@ KEYS_REST = """    <span class="k"><kbd>space</kbd></span><span class="l">flip</
     <span class="k"><kbd>&crarr;</kbd> <kbd>esc</kbd></span><span class="l">leave the box</span>
     <span class="k"><kbd>d</kbd></span><span class="l">light / dark</span>"""
 
-# The prompt above the buttons. Only where the buttons cannot say it themselves: in
-# recall mode the question IS the prompt. In scale mode the buttons are labelled and the
-# key list says scoring stays put, so there is nothing to add -- an empty string, and the
-# template leaves the line out entirely rather than reserving an empty row for it.
-LEAD = {
-    "scale": "",
-    "recall": "Could you answer it from memory, without working it out?",
-}
+# The prompt above the buttons. The two panels are labelled; this line only says
+# that the memory question is separate from difficulty.
+LEAD = "Score the card; the memory question below is separate."
 
 
-def build_page(cards_data: list[dict], state: dict, title: str,
-               mode: str = "scale") -> bytes:
+def build_page(cards_data: list[dict], state: dict, title: str) -> bytes:
     def js(obj):
         # `</script>` inside a JSON string would end the script block early.
         return json.dumps(obj).replace("<", "\\u003c")
 
-    keys = (KEYS_RECALL if mode == "recall" else KEYS_SCALE) + KEYS_REST
-    lead = LEAD.get(mode, "")
+    keys = KEYS_SCALE + KEYS_RECALL + KEYS_REST
     page = (PAGE
             .replace("__TITLE__", html.escape(title))
             .replace("__VERSION__", html.escape(SKILL_VERSION))
@@ -1008,8 +977,7 @@ def build_page(cards_data: list[dict], state: dict, title: str,
             .replace("__APP_CSS__", APP_CSS)
             .replace("__APP_JS__", APP_JS)
             .replace("__KEYS__", keys)
-            .replace("__LEAD__", f'<p class="lead">{lead}</p>' if lead else "")
-            .replace("__MODE__", json.dumps(mode))
+            .replace("__LEAD__", f'<p class="lead">{LEAD}</p>')
             .replace("__CARDS__", js(cards_data))
             .replace("__STATE__", js(state)))
     return page.encode("utf-8")
@@ -1084,8 +1052,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ("/", "/index.html"):
             st = self.server.store.state()          # type: ignore[attr-defined]
             self._send(200, "text/html; charset=utf-8",
-                       build_page(self.server.cards, st, self.server.title,   # type: ignore[attr-defined]
-                                  self.server.mode))                          # type: ignore[attr-defined]
+                       build_page(self.server.cards, st, self.server.title))  # type: ignore[attr-defined]
         elif self.path == "/health":
             self._send(200, "text/plain", b"ok")
         elif self.path.startswith("/assets/"):
@@ -1143,7 +1110,8 @@ class Handler(BaseHTTPRequestHandler):
             done.parent.mkdir(parents=True, exist_ok=True)
             done.write_text(json.dumps(
                 {"finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                 "scored": len(self.server.store.state()),  # type: ignore[attr-defined]
+                 "scored": sum(1 for row in self.server.store.state().values()  # type: ignore[attr-defined]
+                               if row.get("score") is not None),
                  "total": len(self.server.cards),           # type: ignore[attr-defined]
                  # A deck-wide instruction from the reviewer: one note meant to
                  # generalise to every card, so it gets its own field rather than
@@ -1199,8 +1167,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Local review surface for an anki-gen deck.")
     ap.add_argument("--cards", required=True, help="cards.jsonl to review")
     ap.add_argument("--out", default=None,
-                    help="feedback log (append-only); default review_feedback.jsonl, "
-                         "or review_recall.jsonl with --ask recall")
+                    help="feedback log (append-only); default review_feedback.jsonl")
     ap.add_argument("--port", type=int, default=0, help="0 picks a free port")
     ap.add_argument("--title", default="anki-gen review", help="shown in the header and tab")
     ap.add_argument("--done-file", default=None,
@@ -1214,13 +1181,10 @@ def main() -> int:
                     help="review_plan.json from triage.py: review only the selected "
                          "cards, and show why each one was picked")
     ap.add_argument("--ask", choices=("scale", "recall"), default="scale",
-                    help="'recall' replaces the 1-5 scale with the binary rule-9 "
-                         "question: could you answer this from memory, without "
-                         "working it out?")
+                    help=argparse.SUPPRESS)
     args = ap.parse_args()
     if args.out is None:
-        args.out = ("review_recall.jsonl" if args.ask == "recall"
-                    else "review_feedback.jsonl")
+        args.out = "review_feedback.jsonl"
 
     media_root = args.media_root or str(Path(args.cards).resolve().parent)
     try:
@@ -1254,7 +1218,7 @@ def main() -> int:
         title = f"{title} — triage {len(cards)} of {plan_total}"
 
     print(f"[review] anki-gen {SKILL_VERSION}", flush=True)
-    print(f"[review] rendering {len(cards)} cards in {args.ask} mode…", flush=True)
+    print(f"[review] rendering {len(cards)} cards (score + recall)…", flush=True)
     cards_data = render_cards(cards, plan_entries, media_root)
 
     if plan_note:
@@ -1278,7 +1242,6 @@ def main() -> int:
     srv.cards = cards_data                                    # type: ignore[attr-defined]
     srv.store = store                                         # type: ignore[attr-defined]
     srv.title = title                                         # type: ignore[attr-defined]
-    srv.mode = args.ask                                       # type: ignore[attr-defined]
     done_file = (Path(args.done_file) if args.done_file
                  else Path(args.out).parent / "review_done")
     srv.done_file = done_file                                 # type: ignore[attr-defined]

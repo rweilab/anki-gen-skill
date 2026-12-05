@@ -28,8 +28,9 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cardid import load_cards   # noqa: E402
-from render import DERIVED_SOURCES, MATH_RE, OPTION_MARK, to_html  # noqa: E402
+from cardid import card_source, load_cards, normalize_tag   # noqa: E402
+from render import (DERIVED_SOURCES, MATH_RE, OPTION_MARK, SECTION_LABELS,
+                    to_html)  # noqa: E402
 from schema_types import Card, KC  # noqa: E402
 
 # Scoped to FRONTS. A back legitimately says "set them equal and solve" as a method
@@ -49,7 +50,7 @@ SYM = re.compile(r"\\?[A-Za-z]_\{?[A-Za-z0-9]+\}?|\\[A-Za-z]+")
 
 
 def _tag_key(value) -> str:
-    return str(value).strip().lower().replace(" ", "_").replace("&", "and")
+    return normalize_tag(value)
 
 
 def _norm_answer(text: str) -> str:
@@ -236,8 +237,7 @@ CUE_KINDS = (
 # A card's answer is what comes before its explanation. Splitting on the known
 # section labels keeps the **Why:**/glossary boilerplate out of the comparison.
 SECTION_LABEL = re.compile(
-    r"\*\*(?:why|glossary|symbols|notation|legend|boundary|trap|use)\s*:\*\*",
-    re.I)
+    r"\*\*(?:" + "|".join(SECTION_LABELS) + r")\s*:\*\*", re.I)
 
 # Card families. `stratum` is the retrieval form; `kc` groups cards by the
 # knowledge component they practice. Keep the set small so triage and review
@@ -641,7 +641,7 @@ def structural_findings(cards: list[Card]):
         # which is the entire point of carrying one -- so absence is an error,
         # and a citation with no locator (no page/slide/question/chapter number)
         # is a warning, because it names a document but not a place in it.
-        src = str(c.get("source") or c.get("source_ref") or "").strip()
+        src = card_source(c)
         if not src:
             add(i, "err",
                 f"{label} -- no source. Use a locator (lecture + page/slide, "
@@ -1192,38 +1192,15 @@ def _split_records(records: list[tuple[int, str, str]]):
     return errs, warns, info
 
 
-def review_findings(cards: list[Card], practice: bool = False):
-    """Per-card records for the review planner; same layers as the gates.
-
-    Practice decks use the base layer only. Deck-level KC/evidence messages carry
-    index 0 and are excluded by the planner's card selection.
-    """
-    records = structural_findings(cards) + math_format_findings(cards)
-    if practice:
-        return records
-    records += concept_findings(cards) + tag_leak_findings(cards)
-    for i, j in exact_duplicate_pairs(cards):
-        for a, b in ((i, j), (j, i)):
-            records.append((a, "err", f"card {a}: exact duplicate of card {b}"))
-    for i, j in same_decision_pairs(cards):
-        for a, b in ((i, j), (j, i)):
-            records.append((a, "err", f"card {a}: same decision as card {b}"))
-    return records
-
-
-def check_structure(cards: list[Card], ledger_text: str | None = None,
-                    source_text: str | None = None,
-                    require_kc_map: bool = False):
-    """Base (errors, warnings, info) view: every deck, including practice.
-
-    `ledger_text` is the kcs.md table (legacy: authoring_ledger.md) and enables the
-    structural KC map checks; `source_text` enables evidence-quote grounding.
-    Concept card-writing/KC-value checks live in `concept_checks`.
-    """
-    errs, warns, info = _split_records(structural_findings(cards))
+def _base_layer(cards: list[Card], ledger_text: str | None,
+                source_text: str | None, require_kc_map: bool):
+    """One pass over the base checks: records plus the printable gate lines."""
+    structural = structural_findings(cards)
+    errs, warns, info = _split_records(structural)
 
     kcs, _, _, _ = parse_kc_map(ledger_text or "")
-    extra = kc_structural_findings(cards, ledger_text or "", source_text=source_text,
+    extra = kc_structural_findings(cards, ledger_text or "",
+                                   source_text=source_text,
                                    require_map=require_kc_map)
     for sev, msg in extra:
         if sev == "err":
@@ -1242,14 +1219,26 @@ def check_structure(cards: list[Card], ledger_text: str | None = None,
                 if sev == "err")
     warns.extend(f"card {i}: {msg}" for i, sev, msg in math_findings
                  if sev == "warn")
-    return errs, warns, info
+    return structural + math_findings, errs, warns, info
 
 
-def concept_checks(cards: list[Card], ledger_text: str | None = None,
-                   require_kc_map: bool = False):
-    """Additive concept layer: card-writing, KC value, duplicates, tags."""
-    errs, warns, _ = _split_records(concept_findings(cards))
+def _concept_layer(cards: list[Card], ledger_text: str | None,
+                   require_kc_map: bool):
+    """One pass over the concept checks: records plus the printable gate lines."""
+    concept = concept_findings(cards)
+    tag_findings = tag_leak_findings(cards)
+    exact = exact_duplicate_pairs(cards)
+    same = same_decision_pairs(cards)
 
+    records = list(concept) + list(tag_findings)
+    for i, j in exact:
+        for a, b in ((i, j), (j, i)):
+            records.append((a, "err", f"card {a}: exact duplicate of card {b}"))
+    for i, j in same:
+        for a, b in ((i, j), (j, i)):
+            records.append((a, "err", f"card {a}: same decision as card {b}"))
+
+    errs, warns, _ = _split_records(concept)
     extra = kc_concept_findings(cards, ledger_text or "",
                                 require_type=require_kc_map)
     for sev, msg in extra:
@@ -1257,32 +1246,74 @@ def concept_checks(cards: list[Card], ledger_text: str | None = None,
             errs.append(msg)
         elif sev == "warn":
             warns.append(msg)
-
-    for i, j in exact_duplicate_pairs(cards):
+    for i, j in exact:
         errs.append(f"cards {i} and {j} are exact duplicates "
                     "(same normalized front and back)")
-    for i, j in same_decision_pairs(cards):
+    for i, j in same:
         errs.append(f"cards {i} and {j} test the same decision with the same "
                     "answer; merge them, or change one card's target")
-
-    tag_findings = tag_leak_findings(cards)
     errs.extend(f"card {i}: {msg}" for i, sev, msg in tag_findings if sev == "err")
     warns.extend(f"card {i}: {msg}" for i, sev, msg in tag_findings if sev == "warn")
+    return records, errs, warns
+
+
+def validate_deck(cards: list[Card], ledger_text: str | None = None,
+                  source_text: str | None = None,
+                  require_kc_map: bool = False, practice: bool = False):
+    """One deck analysis: card records plus the base/concept gate lines.
+
+    `records` is what the review planner consumes; `errs`/`warns`/`info` are what
+    the gate prints. Call this once per gates run and pass the records on.
+    """
+    records, errs, warns, info = _base_layer(
+        cards, ledger_text, source_text, require_kc_map)
+    if practice:
+        return {"records": records, "errs": errs, "warns": warns, "info": info}
+    c_records, c_errs, c_warns = _concept_layer(
+        cards, ledger_text, require_kc_map)
+    return {"records": records + c_records, "errs": errs + c_errs,
+            "warns": warns + c_warns, "info": info}
+
+
+def review_findings(cards: list[Card], practice: bool = False,
+                    records: list[tuple[int, str, str]] | None = None):
+    """Per-card records for the review planner; same layers as the gates.
+
+    Pass `records` from `validate_deck` to avoid recomputing the same checks.
+    Practice decks use the base layer only; deck-level messages carry index 0.
+    """
+    if records is None:
+        records = structural_findings(cards) + math_format_findings(cards)
+        if not practice:
+            c_records, _, _ = _concept_layer(cards, None, False)
+            records = records + c_records
+    return [record for record in records if record[0] > 0]
+
+
+def check_structure(cards: list[Card], ledger_text: str | None = None,
+                    source_text: str | None = None,
+                    require_kc_map: bool = False):
+    """Base (errors, warnings, info) view: every deck, including practice."""
+    result = validate_deck(cards, ledger_text=ledger_text,
+                           source_text=source_text,
+                           require_kc_map=require_kc_map, practice=True)
+    return result["errs"], result["warns"], result["info"]
+
+
+def concept_checks(cards: list[Card], ledger_text: str | None = None,
+                   require_kc_map: bool = False):
+    """Additive concept layer: card-writing, KC value, duplicates, tags."""
+    _, errs, warns = _concept_layer(cards, ledger_text, require_kc_map)
     return errs, warns
 
 
 def check_cards(cards: list[Card], ledger_text: str | None = None,
                 source_text: str | None = None, require_kc_map: bool = False):
-    """The full concept-deck view: base structure + concept layer.
-
-    Practice decks use `check_structure` only.
-    """
-    errs, warns, info = check_structure(cards, ledger_text=ledger_text,
-                                        source_text=source_text,
-                                        require_kc_map=require_kc_map)
-    c_errs, c_warns = concept_checks(cards, ledger_text=ledger_text,
-                                     require_kc_map=require_kc_map)
-    return errs + c_errs, warns + c_warns, info
+    """The full concept-deck view: base structure + concept layer."""
+    result = validate_deck(cards, ledger_text=ledger_text,
+                           source_text=source_text,
+                           require_kc_map=require_kc_map, practice=False)
+    return result["errs"], result["warns"], result["info"]
 
 
 def fix_for(message: str) -> str:

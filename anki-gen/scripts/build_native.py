@@ -30,6 +30,7 @@ import re
 # render a card differently from the deck it was previewing. Import, do not copy.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from render import CSS, to_html, with_source  # noqa: E402
+from cardid import card_source, normalize_tag  # noqa: E402
 from schema_types import Card                  # noqa: E402
 import media  # noqa: E402
 
@@ -79,13 +80,8 @@ META ='<div class="meta">{{Topic}}</div>'
 # triage/roi and filtering by kind keep working; it just stops being the label.
 #
 def _tag(t):
-    """Canonical Anki tag form: lowercase, no spaces, & spelled out.
-
-    The Topic field keeps its display capitalisation; only the tag is folded.
-    Anki itself is case-insensitive, so lowercasing prevents mixed-case
-    variants from accumulating in the sidebar.
-    """
-    return str(t).lower().replace(" ", "_").replace("&", "and")
+    """Canonical Anki tag form: lowercase, no spaces, & spelled out."""
+    return normalize_tag(t)
 
 
 def _retype(base: dict, *, name: str, field_names, qfmt, afmt) -> dict:
@@ -258,7 +254,7 @@ def build_with_anki(cards: list[Card], out_path: str, deck_name: str,
                     (front_imgs if m["side"] == "front" else back_imgs).append(snippet)
                 if media_names:
                     media_cards += 1
-            src = str(c.get("source") or c.get("source_ref") or "")
+            src = card_source(c)
             src_url = str(c.get("source_url") or "")
             media_src, media_url = media.primary_source(media_items)
             if media_src:

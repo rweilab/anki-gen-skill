@@ -67,10 +67,11 @@ and review steps read this instead of re-asking:
 - assumed: <one line per assumption>
 ```
 
-These are prose context, not parser fields. `goal` selects the deck profile: `practice` runs the
-base gate layer and uses `Ceiling` as an example/decision count, not a card cap; anything else is
-concept. `minutes/day` informs scope; `calibration`/`reference` prevent guessing. Images default on;
-off only for confirmed text-only or explicit no; silence is not opt-out.
+`pipeline.py` reads the `goal`, `images`, and `review` lines; keep those exact. `goal` selects the
+deck profile: `practice` runs the base gate layer and uses `Ceiling` as an example/decision count,
+not a card cap; anything else is concept. `minutes/day` informs scope; `calibration`/`reference`
+prevent guessing. Images default on; off only for confirmed text-only or explicit no; silence is
+not opt-out.
 
 **Read the course’s learner context.** For a long `STUDY-LOG.md`, read the header and calibration
 only, not the whole file. `AGENTS.md`/`CLAUDE.md`/`README`/notes-to-self are cheap sources of

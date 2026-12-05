@@ -124,19 +124,23 @@ a back, or an answer-leaking term in `topic`/`objects`.
   and optional for practice. Budget-2 families are concept, mechanism, condition, procedure, and
   derivation: one card is an error, so add a distinct decision or merge. Budget-1 families (fact,
   formula, definition, representation, schema, integration, boundary, error, metacognition, anchor)
-  may be single when `why` names the exception.
+  may be single when `why` makes the value case.
 - `type` is content, not a budget dial: do not retype a KC after the gates to widen its allowance.
   The pipeline rejects a type change with an unchanged claim. A map where every KC is budget-2 and
   every KC has exactly 2 cards is a review signal; confirm the extra cards are distinct decisions.
 - More than half the KCs fact/formula/definition across more than one topic is a fact index and an
   error; a single-topic L1 fact/definition set is fine. Duplicate claims are errors. Do not add
   filler to a count.
-- Bad: 41 cards, 32 KCs, 25 singles. Good: ~12–16 KCs, mostly multi-card, plus justified
-  anchors/boundaries. `why: one-card exception` is not a value case.
-- Every `requires` resolves and the graph is acyclic; the builder orders each topic's queue by
-  prerequisite depth, then interleaves topics. A cross-topic prerequisite is recorded but not
-  guaranteed by the interleaver. Source-dependent KCs need a short, contiguous verbatim quote from
-  the corpus; do not join non-adjacent sentences. `derived` exempts.
+- A healthy shape is mostly multi-card KCs plus justified anchors/boundaries; a fixed KC count is
+  not a target. `why: one-card exception` is not a value case.
+- Every `requires` resolves and the graph is acyclic; list multiple prerequisites as comma- or
+  semicolon-separated KC IDs. The builder orders each topic's queue by prerequisite depth, then
+  interleaves topics. A cross-topic prerequisite is recorded but not guaranteed by the
+  interleaver. Source-dependent KCs need a short, contiguous verbatim quote from the corpus; do
+  not join non-adjacent sentences. `derived` exempts.
+- A KC `type` of `procedure` is content, not a card layer: a procedure KC may carry L2
+  explanation/derivation cards. Use `layer: Procedure` only for method-selection or next-step
+  decision cards (Shapes A/B in `card-writing.md`).
 - `Ceiling: N` is a cap, not a target. Concept: card budget from KCs/decisions, one core card per
   KC plus one extra only for a distinct decision; the build refuses a missing/overrun budget and
   the derived type-aware cap (32 KCs: 27 concept + 5 procedure = 64; never a magic number).
@@ -145,8 +149,9 @@ a back, or an answer-leaking term in `topic`/`objects`.
 
 ## Media (default by source)
 
-Images default on for slides/video/figure-bearing PDFs; off only for a confirmed text-only source
-or explicit no; silence is not opt-out. When images are on:
+This section owns media policy; `video.md` owns frame selection and `SKILL.md` keeps a short
+reminder. Images default on for slides/video/figure-bearing PDFs; off only for a confirmed
+text-only source or explicit no; silence is not opt-out. When images are on:
 
 1. Run `media_index.py "$WORK" --cards "$WORK/cards.jsonl" --per-card 2` once. It is a compact
    text shortlist, not a visual match.

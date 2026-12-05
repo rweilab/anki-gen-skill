@@ -25,8 +25,8 @@ judgment lens below; it is not a second compliance checklist.
    of another card’s target; a contrastive pair is fine.
 3. **Clean, unambiguous cue:** a reader can tell what is asked; no vague or orphaned fragment,
    truncated sentence, repeated page header/footer, broken glyph, or extraction debris.
-4. **Production, not recognition:** no final numeric value on the front (basic counting is allowed),
-   no self-answer, no yes/no or multiple-choice recognition. Procedure may show data/equation sheet.
+4. **Production, not recognition:** no computed answer on the front; recallable constants and table
+   values are fine. Procedure may show data/equation sheet.
 5. **Conditions and symbols:** assumptions, units, and every symbol are on the card; a
    standard-looking symbol is undefined unless named with units.
 6. **Near-miss discrimination:** the card separates the target from a tempting alternative.
@@ -119,24 +119,24 @@ python3 "$SKILL/scripts/pipeline.py" --cards $WORK/cards.jsonl \
 | **Format** | does it read right? | one per card kind (layer × cloze), preferring an unflagged card |
 | **Breadth** | is the coverage right? | one per topic, preferring its `tier_zero` card — one slot answers both |
 
-**The human sample defaults to 12.** `--max` is a deliberate diagnostic/certification override,
-not a quality setting. Fewer families can mean fewer than 12. Risk and format are never dropped.
-The default spans all four kinds and most topics.
+**The human sample is fixed at 12.** `triage.py --max` is a hidden diagnostic, not a runtime
+setting. Fewer families can mean fewer than 12. Risk and format are never dropped. The default
+spans all four kinds and most topics.
 
 **A stratum is a family, so it costs one slot.** The format axis keys on `(layer, cloze, stratum)`;
 when one is under-shown, add one card, never the whole stratum.
 
 **The human sample is not proof.** Each card stands for a family, so the sample surfaces defects
 but cannot certify absence. `second_round` names the unreviewed topics/strata/patterns. The
-full-deck adversarial pass covers every card, but it is still a review, not certification.
-Certification is an explicit all-card human pass without `--plan`; never call the sample
-certification.
+full-deck adversarial pass covers every card, but it is still a review, not certification. If the
+caller asks to review every card, generate a plan that includes every card; it is still a plan.
+Never call the sample certification.
 
 ### Run it
 
 The command binds `127.0.0.1`, prints the URL, and appends answers. **Each card shows why it was
-selected** ("flagged: same-decision duplicate", "tier-zero"); a stale plan **aborts**. Without
-`--plan` it renders every card — the fallback, not the flow.
+selected** ("flagged: same-decision duplicate", "tier-zero"); a stale plan **aborts**. A plan is
+the normal path; a missing plan falls back to every card and is a diagnostic, not certification.
 
 First generation runs review by default; later changes ask whether to reopen; if declined, say not
 manually reviewed; static checks plus the adversarial pass. Start in the background, hand over one sentence and the URL
@@ -156,8 +156,8 @@ manually reviewed; static checks plus the adversarial pass. Start in the backgro
 **Read clusters, not just cards.** Repeated 1s on similar questions mean the retrieval target is too
 easy or duplicated: merge the cluster into a harder L3 contrast/boundary card or drop the trivial
 siblings, and spend the budget on the harder adjacent material. Do not add more cards of the kind
-already scoring 1. Repeated 5s with “what slide?” or “not shown” mean the front is not
-self-contained; fix the front/image, do not lower the difficulty bar.
+already scoring 1. Repeated 5s are removals; if the problem is a fixable front or image, use a
+comment with score 3/4 instead, not score 5.
 
 **Image cards.** Every card with `media` is a media candidate. The media sample is deliberately
 small and spread across topics; the rest are listed under `second_round.media_not_shown` as
@@ -165,51 +165,35 @@ small and spread across topics; the rest are listed under `second_round.media_no
 serves the image from `/media/`, and a missing file shows a red placeholder. A wrong or irrelevant
 figure is a normal score or comment — there is no separate control.
 
-### `--ask recall` — the one check nothing else makes
+### Recall flag
 
-**The 1–5 scale is the primary review. This is a second pass, never the only review**; run it
-after the scale pass, or alone only when recallability is in doubt. Its default log is
-`review_recall.jsonl`, so it cannot overwrite the scale scores.
-
-The recallability test is the highest-stakes rule and nothing else enforces it: `validate_cards`
-catches the explicit "given data, value out" shape and is blind to the rest. Difficulty and
-*recallability* are different axes — a card can be hard and perfectly recallable — so this mode
-asks a binary question:
-
-```bash
-python3 "$SKILL/scripts/review_server.py" \
-    --cards $WORK/cards.jsonl --plan $WORK/review_plan.json --ask recall \
-    --out $WORK/review_recall.jsonl
-```
-
-> **Could you answer this from memory, without working it out?** — `y` / `n`
-
-Rows carry `recall: true|false`; the finish screen lists the `false` cards as recallability
-failures (hard rule 4) — rewrite the front to ask about the concept, or cut it. Run it as a second
-pass over the same plan when the deck is computation-heavy, or alone when recallability is in doubt.
+The review page asks one binary question per card: **could you answer this from memory, without
+working it out?** A `no` is stored in the same `review_feedback.jsonl` row and handled like score
+1: reangle, cut, or name the card that keeps the decision. The validator catches the explicit
+computation shape; this flag catches the rest.
 
 ### Review actions (required after feedback)
 
-After the user reviews, run one `pipeline.py --gates-only` call. It reads `review_feedback.jsonl`
-plus `review_recall.jsonl`, reduces each log to its last row per card, and writes
+After the user reviews, run one `pipeline.py --gates-only` call. It reads
+`review_feedback.jsonl`, keeps the last non-null field per card, and writes
 `$WORK/review_actions.json` when feedback exists and regenerates `review_packet.md`. The skeleton
-groups score 1 by topic/KC and lists score 5 removals, score 4 comments, and recall failures.
-`review_plan.json` names the human sample and the cards it did not show.
+groups score 1 by topic/KC and lists score 5 removals, score 2–4 comments in `notes`, and recall
+failures. `review_plan.json` names the human sample and the cards it did not show.
 
 In one pass, apply all card changes in one complete write of `cards.jsonl` and fill
 `score1[].action` and `score1[].target` from the source of truth; set `"status": "resolved"`.
-Score 2–4 comments are actions too; record their disposition in the final report even when the
-schema has no action field. Every score-1 block must name one of `merge | relevel | replace |
-keep anchor` and a non-empty target. `pipeline.py --build` refuses while the file is missing,
-open, stale, or incomplete; a score-5 card still present is incomplete. Score 1 is rescope
-evidence, never an automatic cut; score 5 is the only removal verdict. Then build; the build runs
-the gates once more. If the caller asked for MCQ/recognition, preserving that mode is part of the
-scope; converting most cards to open-ended is a priority change and needs explicit caller approval, not just a report.
+Score 2–4 comments go in `notes`; report their disposition, but they do not gate the build. Every
+score-1 block must name one of `keep | merge | reangle | cut | split | add_anchor` and a non-empty
+target; old `relevel`/`replace`/`keep anchor` values are read as aliases. `pipeline.py --build`
+refuses while the file is missing, open, stale, or incomplete; a score-5 card still present is
+incomplete. Score 1 is rescope evidence, never an automatic cut; score 5 is the only removal
+verdict. Then run one final gates call; build validates the import. If the caller asked for
+MCQ/recognition, preserving that mode is part of the scope; converting most cards to open-ended is
+a priority change and needs explicit caller approval, not just a report.
 
 The action vocabulary is the same across the human review, the adversarial pass, and the debloat
-pass: `KEEP | MERGE | REANGLE | CUT | SPLIT | ADD ANCHOR`. Map `review_actions.json` values
-`merge` → `MERGE`, `relevel`/`replace` → `REANGLE`, and `keep anchor` → `KEEP ANCHOR`. Apply every
-action in the one post-review write; do not run a separate debloat pass.
+pass: `keep | merge | reangle | cut | split | add_anchor`. Apply every action in the one
+post-review write; do not run a separate debloat pass.
 
 Warnings in `gates.json` are not interchangeable: answer-bearing tag warnings, short evidence
 quotes, topic-shape warnings, coverage gaps, and complex-inline-math warnings need different
@@ -227,21 +211,20 @@ full source, or raw log; pull a source page range only if an anchor needs checki
 **Check answer alignment before style.** A card can be factually true and still not answer its
 front. If the front asks “which enzyme/law/step,” the back must name it first; explanation follows.
 
-**Chunking:** only when context pressure is real (for example, a build peaking around 150k or one
-topic exceeding ~40 cards). One scope gate/deck name, per-topic cards+KC rows, concatenate or
-`--merge-existing`, then a deck-wide validate/triage/ROI. The risk is cross-topic anchors and
+**Chunking:** only when context pressure is real (for example, one topic exceeding ~40 cards).
+Write one `cards.jsonl` in topic batches, one `kcs.md`, and run one deck-wide gates call. Do not
+create parallel per-topic decks or a second validator path; the risk is cross-topic anchors and
 duplicates.
 
 ### How to apply it
 
-- **5 → drop it.** Remove the card from the source of truth — the emitting script, or `cards.jsonl`
-  when there is none. That is the whole mechanism.
+- **5 → drop it.** Remove the card from `cards.jsonl`. That is the whole mechanism.
 - **1 → rescope the topic, not just the card.** “Easy” means the learner already knows it; use
   it to rebalance scope and difficulty, merge/re-level trivial variants, or protect an anchor.
-  Fill that cluster in `review_actions.json` with one of `merge | relevel | replace | keep anchor`,
-  name the target, and report the net delta. Propose changes; never cut silently. A review comment
-  is never a mandate to expand: if you add cards, make the addition replace a merged/cut card
-  unless the user explicitly asked for more.
+  Fill that cluster in `review_actions.json` with one of `keep | merge | reangle | cut | split |
+  add_anchor`, name the target, and report the net delta. Propose changes; never cut silently. A
+  review comment is never a mandate to expand: if you add cards, make the addition replace a
+  merged/cut card unless the user explicitly asked for more.
 - **4 → decide from the comment, do not ask.** "Haven't studied this yet" → leave it; "assumes a
   term I don't have" → add an anchor or glossary; "too many steps bundled" → split. **4 with no
   comment → leave it alone** — most early-semester 4s are material not yet covered.
@@ -265,9 +248,8 @@ single write; it is not a separate edit. Do not re-read the file after the write
 check it.
 
 `roi_report.py` prints image coverage per topic, restatement and duplicate candidates,
-costliest cards, and anchors. In the handoff, report the
-image-card count, any topic with strong visual candidates but no images, and which
-images were confirmed versus merely listed.
+costliest cards, and anchors. For an image-heavy deck, add the image-card count, any topic with
+strong visual candidates but no images, and which images were confirmed versus merely listed.
 
 **The deck-wide note generalises; per-card comments are evidence.** The finish screen has a
 free-text "deck-wide rule" box, separate from the per-card comment. One sentence there ("these
@@ -295,9 +277,10 @@ chat before touching anything:
 
 **A summary that applied feedback only to reviewed cards has failed** when the rule was deck-wide.
 
-**Removing a rejected card.** Score 5 means remove it from `cards.jsonl`; do not reword it and let it
-back. There is no emitting script; `cards.jsonl` is the source of truth. A hash-list tombstone failed because re-scoping changes the hash. Read the log’s **last row per
-card** (`cardid.last_row_per_card`); only a final 5 removes — a 5 followed by 3 is not a removal.
+**Removing a rejected card.** Score 5 means remove it from `cards.jsonl`; do not reword it and let
+it back. There is no emitting script; `cards.jsonl` is the source of truth. Read the log’s **last
+row per card** (`cardid.last_row_per_card`); only a final 5 removes — a 5 followed by 3 is not a
+removal. The build checks the recorded cut hash; a reworded card is a reangle, not a cut.
 
 **Fallback.** If the server will not start, generate a self-contained HTML file, let the user review
 it, and accept one pasted JSON blob. The exception, not the flow.

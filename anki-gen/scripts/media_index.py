@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cardid import load_cards  # noqa: E402
+from cardid import card_source, load_cards  # noqa: E402
 
 STOP = {"the", "and", "for", "with", "that", "this", "from", "what", "why",
         "how", "does", "are", "was", "were", "into", "one", "two", "its"}
@@ -121,7 +121,7 @@ def _rank(row: dict) -> tuple:
 
 
 def _score(card: dict, row: dict) -> tuple[float, list[str]]:
-    csource = str(card.get("source") or card.get("source_ref") or "").lower()
+    csource = card_source(card).lower()
     rsource = str(row.get("source") or "").lower()
     reasons = []
     loc = 0

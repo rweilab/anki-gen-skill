@@ -328,6 +328,7 @@ def main() -> int:
         assert r.returncode == 0, (r.stdout, r.stderr)
         feedback = [
             {"n": 1, "hash": card_hash(review_rows[0]), "score": 1,
+             "recall": False,
              "comment": "Too easy; ask which condition selects it."},
             {"n": 2, "hash": card_hash(review_rows[1]), "score": 5,
              "comment": "Reject; duplicate of another card."},
@@ -346,10 +347,13 @@ def main() -> int:
         assert actions["status"] == "open", actions
         assert actions["score1"] and actions["score1"][0]["action"] == "", actions
         assert actions["score5"] and actions["score5"][0]["hash"], actions
+        assert actions["recall_failures"][0]["action"] == "", actions
         assert actions["deck_note"] == "Use the course's method names.", actions
         actions["status"] = "resolved"
         actions["score1"][0]["action"] = "rewritten as a clearer card"
         actions["score1"][0]["target"] = "card 1"
+        actions["recall_failures"][0]["action"] = "keep"
+        actions["recall_failures"][0]["target"] = "card 1"
         (review_work / "review_actions.json").write_text(
             json.dumps(actions, indent=2) + "\n")
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
@@ -358,13 +362,15 @@ def main() -> int:
                  "--out-apkg", str(td / "invalid-action.apkg")], td)
         assert r.returncode != 0 and "score1[0].action" in r.stderr, (
             r.stdout, r.stderr)
-        assert "merge|relevel|replace|keep anchor" in r.stderr, r.stderr
+        assert "keep|merge|reangle|cut|split|add_anchor" in r.stderr, r.stderr
         # The rejected card is removed from the source of truth before the actions
         # are resolved; the score-5 hash is then absent from the current deck.
         review_cards.write_text(json.dumps(review_rows[0]) + "\n")
         actions["status"] = "resolved"
         actions["score1"][0]["action"] = "keep anchor"
         actions["score1"][0]["target"] = "n/a"
+        actions["recall_failures"][0]["action"] = "keep"
+        actions["recall_failures"][0]["target"] = "n/a"
         (review_work / "review_actions.json").write_text(
             json.dumps(actions, indent=2) + "\n")
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
@@ -518,9 +524,10 @@ def main() -> int:
                  "--gates-only", "--build", "--allow-missing-artifacts",
                  "--deck-name", "LOCAL::TEST",
                  "--out-apkg", str(draft_apkg)], td)
-        assert r.returncode == 0, (r.stdout, r.stderr)
-        assert draft_apkg.is_file(), r.stdout
-        assert "BLOCKED" not in r.stdout, r.stdout
+        assert r.returncode != 0 and "above Ceiling 2" in r.stderr, (
+            r.stdout, r.stderr)
+        assert not draft_apkg.exists(), r.stdout
+        print("ok    draft flag does not bypass the ceiling")
         over_apkg = td / "over-ceiling.apkg"
         r = run([sys.executable, str(SCRIPTS / "pipeline.py"),
                  "--cards", str(kc_cards), "--out", str(intake_scope_work),
@@ -540,7 +547,7 @@ def main() -> int:
         assert r.returncode == 0, (r.stdout, r.stderr)
         assert justified_apkg.is_file(), r.stdout
         assert "BLOCKED" not in r.stdout, r.stdout
-        print("ok    over-ceiling refuses; draft and justification build")
+        print("ok    over-ceiling refuses; justification builds")
         no_ceiling_work = td / "no-ceiling-work"
         no_ceiling_work.mkdir()
         (no_ceiling_work / "intake.md").write_text(
@@ -562,11 +569,10 @@ def main() -> int:
                  "--gates-only", "--build", "--allow-missing-artifacts",
                  "--deck-name", "LOCAL::TEST",
                  "--out-apkg", str(draft_no_ceiling)], td)
-        assert r.returncode == 0, (r.stdout, r.stderr)
-        assert draft_no_ceiling.is_file(), r.stdout
-        assert "BLOCKED" not in r.stdout, r.stdout
-        assert "budget     3 cards / ceiling unset" in r.stdout, r.stdout
-        print("ok    missing ceiling refuses the build without a draft escape")
+        assert r.returncode != 0 and "Scope has no" in r.stderr, (
+            r.stdout, r.stderr)
+        assert not draft_no_ceiling.exists(), r.stdout
+        print("ok    missing ceiling refuses the build even with the draft flag")
         ratio_work = td / "ratio-work"
         ratio_work.mkdir()
         (ratio_work / "intake.md").write_text(

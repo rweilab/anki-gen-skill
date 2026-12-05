@@ -91,6 +91,16 @@ def card_hash(c: Card) -> str:
         f"{c.get('front', '')}|{c.get('back', '')}".encode()).hexdigest()
 
 
+def card_source(c: Card) -> str:
+    """The card's locator; `source_ref` is the legacy spelling."""
+    return str(c.get("source") or c.get("source_ref") or "").strip()
+
+
+def normalize_tag(value: object) -> str:
+    """Canonical Anki tag: lowercase, spaces to `_`, `&` spelled out."""
+    return str(value).strip().lower().replace(" ", "_").replace("&", "and")
+
+
 def last_row_per_card(rows: list[FeedbackRow]) -> dict[str, FeedbackRow]:
     """Reduce an append-only feedback log to one row per card: the LAST one.
 

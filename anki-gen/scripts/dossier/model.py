@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, TypedDict
 
+from cardid import card_source
+
 SCHEMA = 1
 FORMAT = "anki-gen.deck-dossier"
 ARCHIVE_FORMAT = "anki-gen.dossier-archive"
@@ -173,7 +175,7 @@ def card_from_source(card: dict, existing: dict | None = None,
                                 or existing.get("retrieval_target") or ""),
         "why": str(card.get("why") or existing.get("why")
                    or _extract_why(back)),
-        "source": str(card.get("source") or card.get("source_ref") or ""),
+        "source": card_source(card),
         "source_url": str(card.get("source_url") or ""),
         "media": list(card.get("media") or []),
         "review_score": (review_score if review_score is not None

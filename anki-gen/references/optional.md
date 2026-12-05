@@ -34,7 +34,7 @@ clothes"; a full solution is not a retrieval target.
 ## Media
 
 Media policy, extraction, ranking, build flags, and caps are owned by `references/authoring.md`;
-video frames are owned by `references/video.md`. This file keeps programming patterns, known gaps,
+video frame selection is owned by `references/video.md`. This file keeps programming patterns, known gaps,
 and the deck audit.
 
 ---

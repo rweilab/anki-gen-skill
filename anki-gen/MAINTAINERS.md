@@ -33,6 +33,23 @@ The skill must work in any supported directory and environment, discover usable 
 its assumptions, and individualize the deck. Minimal API calls, low token usage, and fast runs
 are goals only within that quality contract.
 
+## Canonical wording
+
+These terms are the source of truth. A runtime reference may repeat a term at the point of use;
+it must not rename it, change its severity, or add a second meaning.
+
+| Term | Canonical wording |
+|---|---|
+| Review actions | `keep · merge · reangle · cut · split · add_anchor` (display: `KEEP · MERGE · REANGLE · CUT · SPLIT · ADD ANCHOR`) |
+| Score meanings | 1 easy/calibration; 2 right level; 3 productive struggle; 4 agent decides from comment; 5 remove only |
+| Gate sequence | authoring gates once, one repeat only if errors remain; after feedback: one gates call, one whole-file write, one final gates call, build |
+| Review sample | plan-driven, fixed at 12; `triage.py --max` is a hidden diagnostic, not a runtime setting |
+| Images | default on for slides, video, and figure-bearing PDFs; off only for confirmed text-only or explicit caller no; one image per card, up to two when both are needed |
+| Symbols | MathJax `$P_{0}$`; a bare `P_0` is a defect: the validator warns and review rejects it |
+| KC families | budget-2: concept, mechanism, condition, procedure, derivation; budget-1: fact, formula, definition, representation, schema, integration, boundary, error, metacognition, anchor |
+| Recall | one per-card recall flag in the main review; a false requires an action like score 1 |
+| Legacy | read-only support for old work directories; all parsing in `legacy.py` or `cardid.card_source` |
+
 ## Design axioms
 
 These are the decisions behind the skill, not a general manifesto. Read them before changing a
@@ -46,8 +63,9 @@ stage, reference, script, gate, or command.
    when the main command names the failure.
 4. **Context is a cache, not a database.** Write state to `$WORK`; read once; read only the current
    step's reference. More systems and more context eventually mean less alignment.
-5. **One source of truth per concern.** Schema, quality rules, media policy, and review each have
-   one owner. Duplicate prose is a bug.
+5. **One canonical owner per concern.** Schema, quality rules, media policy, and review each have
+   one owner. A short point-of-use reminder is allowed and expected; duplicated ownership, or a
+   reminder that changes a severity, default, or term, is the bug.
 6. **Independent verification beats same-context self-critique.** Gates, a fresh-context
    adversarial reviewer, and the human review are the quality stack.
 7. **Small batches, one rewrite.** A global formatting or review change rewrites the file once,
@@ -199,16 +217,19 @@ The runtime path is deliberately small. Before adding a runtime artifact, comman
 `SKILL.md` stays under ~300 lines and ten hard rules. A gate should use the same
 `validate_cards` checks; a second validator call is a regression.
 
-## Deprecations
+## Legacy support and deprecations
 
-Legacy paths are frozen, not wrapped. Do not add a runtime alias or compatibility shim without a
-removal version in this table. Canonical docs never mention a deprecated path.
+Legacy work directories are read-only supported. Keep the behavior, but keep it out of the
+canonical path: parsing lives in `legacy.py` or `cardid.card_source`, and each adapter has a test.
+Canonical docs mention legacy only in this section and in one-line adapter comments. Do not add a
+new compatibility shim without a removal version here.
 
 | Item | Status | Replacement | Removal |
 |---|---|---|---|
 | `scripts/author.py` | Removed now | `cards.jsonl` + `pipeline.py` | done |
 | `scripts/new_cards.py` | Removed now | `cards.jsonl` + gates | done |
 | `scripts/parse_intent.py` | Removed now | `pipeline.py` flags | done |
+| `make_cards.py` | Removed now | `cards.jsonl` + `pipeline.py` | done |
 | `scripts/handoff/install.sh` | Removed now | root `install.sh` | done |
 | `maintainers/README.md` | Removed now | `AGENTS.md` read order | done |
 | `maintainers/cold-audit.md` | Removed now | `AGENTS.md` cold audit section | done |
@@ -217,8 +238,11 @@ removal version in this table. Canonical docs never mention a deprecated path.
 | `scripts/setup_macos.sh` | Compatibility shim | `setup.sh` | keep; review at 2.0 |
 | `cards.json` | Read-only legacy | `cards.jsonl` | keep reader |
 | `deck` field | Optional legacy | `--deck-name` | keep accepted |
-| `scope_gate.md` | Read-only fallback | `intake.md` § Scope | 2.0 |
-| `review_actions.md` | Legacy read-only | `review_actions.json` | 2.0 |
-| `--no-context` | Hidden no-op | omit it | 2.0 |
+| `scope_gate.md` | Read-only fallback | `intake.md` § Scope | keep |
+| `authoring_ledger.md` | Read-only legacy KC map | `kcs.md` | keep |
+| `source_ref` | Read-only legacy locator | `source` | keep |
+| `review_actions.md` | Legacy read-only | `review_actions.json` | keep |
+| `--no-context` | Hidden no-op | omit it | keep |
+| `--manifest-full` | Hidden diagnostic | omit it | keep |
 | `--deep` | Removed now | `roi_report.py` always lists duplicate candidates | done |
 | `--allow-invalid`, `--status` | Advanced/maintainer | keep | review at 2.0 |

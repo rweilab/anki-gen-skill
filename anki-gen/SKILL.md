@@ -77,7 +77,7 @@ cannot select sections, read the file once at authoring, not at intake.
    consequence, mnemonic, or use.
 8. **Every symbol defined** on the card, with units, and written in MathJax: `$P_{0}$`,
    `$v_{0y}$`, `$\rho_{\text{oil}}$`, `$V_{\text{disp}}$`. Bare `P_0`, `ρ_obj`, `V_disp`, or
-   `Vsphere` is a defect. Code spans are exempt.
+   `Vsphere` is a defect: the validator warns and review rejects it. Code spans are exempt.
 9. **Self-contained front.** No “shown,” “this circuit,” or “the slide” without the image on
    the front. No cross-card pointers.
 10. **Media bar.** Full slide/frame by default; crops need confirmation; one image per card by
@@ -93,9 +93,8 @@ Seven steps; no parallel path. Read only the current step's reference; more cont
    table of contents for now; do not open `card-writing.md`, `review.md`, or `prompts.md`
    until their step. Read the learner-calibration fields in `survey.md`; if no learner context
    exists, assume beginner/cold and state it. Do not read the whole study log.
-   Write `$WORK/intake.md`: deck name, learner context, sources, image yes/no, assumptions, and
-   **your own budget** for this run (estimated extraction, authoring, review, and build calls
-   based on scope). No fixed numbers.
+   Write `$WORK/intake.md`: deck name, learner context, sources, `goal: concept|practice`,
+   image yes/no, `review: default|no review`, assumptions. Keep the fields `survey.md` names.
 2. **Extract.** Run one foreground extraction with all chosen documents and media. Wait for it
    to return. Do not background a second extractor; do not read `sources.md` until it exists.
 3. **Author.** Read the combined source (`sources.md` for documents, `transcripts.md` for video)
@@ -106,13 +105,12 @@ Seven steps; no parallel path. Read only the current step's reference; more cont
    `review_packet.md`, and `roi.txt`. Fix all errors in one whole-file rewrite, then run one gates
    call again. Do not run a separate validator after every edit.
 5. **Review.** Start the web review and hand over the URL. Run one full-deck adversarial pass on
-   the same review snapshot in parallel when scope/KCs/priorities are stable; read `roi.txt` and
-   apply every `MERGE`/`REANGLE`/`CUT`/`SPLIT`/`ADD ANCHOR` and ROI/debloat decision in one write. A SPLIT
-   needs a new card, or a named card that owns the dropped decision; never re-angle to protect a
-   budget. If human feedback changes scope/KCs/priorities/card set, treat the pass as stale and
-   run a fresh adversarial pass on the final deck. Only if the caller explicitly declines, set
-   `review: no review`; never self-declare. State kept flags; score-1 actions, resolve, build.
-6. **Build.** Run one build call. It validates the real import.
+   the same packet when scope/KCs/priorities/card set are stable; wait for both, then apply every
+   human/adversarial/ROI/debloat action in one whole-file write. A SPLIT needs a new card or a
+   named card owning the dropped decision. If feedback changes scope/KCs/priorities/card set, run
+   a fresh adversarial pass on the final deck. Only the caller can set `review: no review`.
+   Resolve score-1/recall-fail actions; run one final gates call; build.
+6. **Build.** Run one build call after the final gates call. It validates the real import.
 7. **Cleanup.** Stop the review server, delete `$WORK` in full, leave only the `.apkg`.
 
 ### Commands
@@ -172,8 +170,8 @@ Rules (concept profile unless noted):
   error, metacognition, anchor) may be single when `why` makes the value case.
 - **Fact index:** more than half the KCs fact/formula/definition, across more than one topic, is an
   error; a single-topic L1 fact/definition set is fine.
-- `requires` resolves; source-dependent KCs need an `evidence_quote` (`derived` exempt); duplicate
-  claims are errors; a KC with no cards warns.
+- `requires` resolves (comma-separated IDs); source-dependent KCs need an `evidence_quote`
+  (`derived` exempt); duplicate claims are errors; a KC with no cards warns.
 - **Practice:** `kcs.md` is structural, `type` is optional, and there is no KC cap.
 - `type` is content, not a budget dial: a type change with an unchanged claim is an error. An
   all-2/budget-2 map is a review signal, not a target; check for padding/type inflation.
@@ -196,8 +194,9 @@ the caller opted out; attach only figures that show what the front asks.
   media-index rank, or a previously verified figure. Use image-vision for `confirm` candidates
   and whenever you need to read labels, values, connectivity, or an ambiguous figure. `direct`
   means extraction quality, not semantic correctness.
-- When you do use image-vision, batch the candidates into one call (or one call per source if
-  the batch is genuinely large); no per-image calls, no corpus pre-confirmation, no galleries.
+- When you do use image-vision, give it the candidate batch once (or one batch per source if
+  genuinely large); its own pipeline may make 3–5 verification calls per figure. No corpus
+  pre-confirmation, no galleries. `vision_check.py` is one call per unique frame.
 - No good image: leave it off; never lower the bar. If image-vision is unavailable, a small
   bounded main-model fallback is allowed for necessary images; label it **unverified**.
 
@@ -214,8 +213,10 @@ declines, record `review: no review` and say "not manually reviewed; static chec
 adversarial pass." Never self-declare no review. On later changes, ask whether to reopen it.
 
 Run the server in the background; hand over one sentence and the URL alone. Do not print card
-text. On “done”, one gates call → apply all feedback in one complete `cards.jsonl` write → fill
-`review_actions.json` and set `"status": "resolved"` → build. No feedback: no action file; build.
+text. The page asks the 1–5 score and a per-card recall flag. On “done”, run one gates call to
+build the action skeleton, apply all feedback in one complete `cards.jsonl` write, fill
+`review_actions.json` with canonical actions and set `"status": "resolved"`, then run one final
+gates call and build. No feedback: no action file; build.
 
 The full-deck adversarial reviewer is mandatory when a read-only subagent/task tool is available.
 It may run in parallel with human review on the same `review_packet.md` when scope/KCs/priorities
@@ -225,16 +226,20 @@ It never rewrites. If human feedback changes scope/KCs/priorities/card set, the 
 run a fresh pass on the final deck. Formatting-only changes need no rerun; render one card.
 
 Stop a stuck server with `curl -X POST <url>/finish`, never `pkill -f`. Score 1 is calibration
-(“known / too easy”), not automatic rejection; score 5 is the only removal verdict. Every human
-comment is an action, including score 2–4 comments; a diagram request gets a source image or an
-explicit “no source” note. The human review is primary; the adversarial pass is secondary.
+(“known / too easy”), not automatic rejection; score 5 is the only removal verdict. Fixable front
+or image problems are a comment plus score 3/4, not score 5. Record score 2–4 comments in
+`notes`; a diagram request gets a source image or an explicit “no source” note. A recall `false`
+is handled like score 1: reangle, cut, or name the card that keeps the decision. The human review
+is primary; the adversarial pass is secondary.
 
 ## Build, cleanup, report
 
-The build runs gates and import validation in one call. It refuses a missing `intake.md` § Scope,
-`kcs.md`, or `Ceiling` budget (unless `--allow-missing-artifacts` for a draft), a concept
-type-aware KC overrun, an unjustified overrun, unresolved `review_actions.json`, media risks, or
-validation errors. A practice build skips the card-ceiling/KC-cap refusals; review still applies.
+The final gates call is the static check; the build validates the real import. It refuses a
+missing `intake.md` § Scope, `kcs.md`, or `Ceiling`; `--allow-missing-artifacts` covers only those
+missing artifacts and never skips review or budget. It also refuses a concept type-aware KC
+overrun, an unjustified overrun, unresolved `review_actions.json`, a first-generation build with
+no `review_done`, media risks, or validation errors. A practice build skips the card-ceiling/KC-cap
+refusals; review still applies.
 `--context` writes a dossier; otherwise the `.apkg` is the only output. Name it with `::` → `-`
 (`COLD-TEST.apkg`).
 
@@ -249,21 +254,18 @@ Budget: N cards / ceiling M / KC cap K (or n/a — practice)
 Study first: <2–3 highest-weight topics, and why>
 Assumed: <the one or two assumptions you made>
 Quality: DONE / DONE WITH WARNINGS / NOT REVIEWED / BLOCKED — warning mix from gates.json
-Review: human N/M (X%), U unshown; adversarial M/M
-Adversarial: M/M findings — applied X merge, Y re-angle, Z cut, W split, V anchor; re-audit after scope/KC/card-set change: yes/no
-<optional: a one-line cut list>
+Review: human N/M (X%), U unshown; adversarial ran / not run
 ```
 
-Do not narrate jargon — stage numbers, validator counts, or work-file names; short plain-language
-status while it runs is fine. Never quote card text; that is
-what the review page is for. For an expert caller, add validator warnings, ROI reading, and
-what the review found. The `Assumed:` line is mandatory whenever you inferred scope.
+Do not narrate jargon — stage numbers, validator counts, or work-file names; plain-language status
+is fine. Never quote card text; the review page is for that. For an expert caller, add validator
+warnings, ROI reading, and what the review found. The `Assumed:` line is mandatory when you infer scope.
 
 ## Stop rules
 
 - One foreground extraction; no `nohup` or second extractor. One write per topic batch, one media
   write, one post-feedback whole-file write. One gates call per batch, one repeat after a fix, one
-  after review; build has its own gate. One build.
+  after review; build validates the import. One build.
 - Never spawn a child `opencode` process or recursively invoke this skill.
 - No deck scripts or ad-hoc Python/sed/`cat` to assemble or patch cards. Use the `write` tool;
   one `cards.jsonl`. No `.apkg` or live-DB inspection; imported decks use `revision.py`.
@@ -278,7 +280,6 @@ what the review found. The `Assumed:` line is mandatory whenever you inferred sc
 - Read `cards.jsonl` once before the post-feedback write; no other re-reads. Use `sources.md`
   headings plus `grep`/line ranges instead of every per-source file.
 - If a command fails twice for the same reason, stop and report.
-- If you exceed your own budget by 50%, stop and report.
 
 ## References
 

@@ -17,7 +17,8 @@ structural glossary or definition line; the review checklist still asks for one.
 
 Write symbols in MathJax, not plain text: `$P_{0}$`, not `P_0`; `$\rho_{\text{oil}}$`, not
 `ρ_obj`; `$V_{\text{sphere}}$`, not `Vsphere`. Use `\text{}` for descriptive word subscripts.
-Code spans are the exception. A bare `X_y` outside math is a validator warning.
+Code spans are the exception. A bare `X_y` outside math is a defect: the validator warns and
+review rejects it.
 
 ### Display equations, not one-line derivations
 
@@ -122,7 +123,6 @@ whole answer is the deletion.
 3. **Every blank must state its expected answer.** `edge length [...]` is unanswerable — with what,
    in what form? Write `{{c4::4R/√3 ≈ 2.31R}}`, or name the form (*edge length a, in terms of R*).
    Apply to units, precision, and which quantity is meant.
-
 4. **Every deletion needs a label and context.** A bare value is not a cloze. Name the role in the
    sentence, especially in a multi-field row:
 
@@ -255,7 +255,7 @@ Pick the angle that tests what is hard about *that* knowledge; do not generate o
 | Sanity check | does the answer make sense; what would flag it wrong? |
 
 This is a menu, not a checklist. Most concepts want one angle; a few want two. Six near-cards
-from one topic is padding. The scope gate is the brake, not the card count.
+from one topic is padding. The intake scope is the brake, not the card count.
 
 **One card per distinct decision.** Before a second card for a KC, name the different decision it
 tests (definition vs boundary vs failure vs next step). If it is the same decision and the same

@@ -32,7 +32,3 @@ Run one suite directly while iterating. `bash scripts/smoke.sh --fast` runs the
 core path; full `bash scripts/smoke.sh` runs media, video, dossier, revision,
 installer, and no-litter gates before handoff. The maintainer cold audit uses
 `tests/fixtures/cold_audit_notes.txt` and expects 15–25 cards across 3+ topics.
-Re-run the PH2023 course prompt (course files live outside this repo) after a skill edit to verify the injected prompt
-contains `## Deck profiles`, zero questions for an already-specified deck,
-normalizes referenced `.apkg` decks instead of auto-ignoring them, and shows
-`kc-shape`/`warn-mix` in the gates output.

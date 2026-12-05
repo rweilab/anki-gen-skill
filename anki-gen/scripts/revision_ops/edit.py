@@ -6,7 +6,7 @@ from pathlib import Path
 
 import deck_context as dc
 from anki_connect import AnkiConnect
-from cardid import card_hash
+from cardid import card_hash, normalize_tag
 from dossier.model import plain_text, state_index
 from dossier.store import write_json
 
@@ -17,7 +17,7 @@ from .common import (PlanError, fields, is_cloze, model, note_ids, schedule,
 
 
 def _tag(value) -> str:
-    return str(value).strip().lower().replace(" ", "_")
+    return normalize_tag(value)
 
 
 def _tags(values) -> list[str]:

@@ -981,7 +981,7 @@ def main() -> int:
 
         mut = copy_scripts(td / "mut-decision")
         mutate(mut / "validate_cards.py", mut / "validate_cards.py",
-               [("for i, j in same_decision_pairs(cards):\n        errs.append",
+               [("for i, j in same:\n        errs.append",
                  "for i, j in []:\n        errs.append")])
         data, _ = validate(same_decision, mut)
         assert not any("test the same decision" in e for e in data["errors"]), data
@@ -1280,7 +1280,7 @@ def main() -> int:
         # Sabotage 4: drop source footers in the native builder.
         mut = copy_scripts(td / "mut-build")
         mutate(mut / "build_native.py", mut / "build_native.py",
-               [('src = str(c.get("source") or c.get("source_ref") or "")', 'src = ""')])
+               [("src = card_source(c)", 'src = ""')])
         bad_apkg = td / "bad.apkg"
         r = run([sys.executable, str(mut / "build_apkg.py"), str(GOLDEN),
                  str(bad_apkg), "--deck-name", "GOLDEN::TEST"])

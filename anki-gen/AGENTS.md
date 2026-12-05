@@ -27,11 +27,14 @@ Rules:
 
 1. No new maintainer doc unless it replaces or merges into one of these four.
 2. If a doc is not linked from `AGENTS.md`, it does not exist. Delete it or link it.
-3. Duplicate ownership is a bug. Merge or delete; never maintain two copies.
+3. Duplicate ownership is a bug. A short point-of-use reminder that repeats the canonical wording
+   is allowed and expected; a second definition, severity, default, or action vocabulary is not.
+   Merge or delete the duplicate owner; never maintain two copies.
 4. Runtime procedures belong in `references/`, not `maintainers/`.
 5. Release history belongs in `CHANGELOG.md`.
 6. Scratch notes, plans, summaries, and TODO files are not committed.
 7. Docs are not runtime contracts. Delete or merge directly; do not add compatibility shims.
+   Legacy runtime support is the exception and is owned by `MAINTAINERS.md` § Legacy support.
 
 Why: an AI agent reads a subset of the repo. More docs means more chances to read
 the wrong one. Stale or duplicate docs are worse than no docs. One owner means one
@@ -66,6 +69,11 @@ documentation.
   `python3 scripts/changelog_check.py`; for prose only, a diff check is enough.
 - **Do not silently rewrite hard-earned rules or validators.** Fold new lessons into the rule
   they belong to; keep the why.
+- **Optimize for one implementation per decision, not a smaller diff.** Keep analysis functions
+  pure and return data; keep I/O at the edges. Use descriptive names and small dataclasses for
+  cross-module shapes. Do not parse another function's human-readable message, and split a
+  function whose name no longer describes everything it does. A short point-of-use reminder in
+  prose is allowed; a second definition or changed severity is not.
 - **No zip/package rebuild unless the user asks.** `package_handoff.sh` is ready.
 
 ## Runtime contract
@@ -124,9 +132,10 @@ is to see what the skill alone produces.
 >
 > User request: "Make flashcards from notes.txt. Call the deck COLD::TEST."
 >
-> No human reviewer is available: skip the web review, but run gates and build. Do not run a
-> background review server; do not wait. Skip the adversarial subagent if no read-only subagent
-> tool is available. No images. Do not leave background processes.
+> No human reviewer is available: set `review: no review` in `intake.md` as the caller, skip the
+> web review, but run gates and build. Do not run a background review server; do not wait. Skip
+> the adversarial subagent if no read-only subagent tool is available. No images. Do not leave
+> background processes.
 >
 > Attempt the skill end to end. You may write intake.md (with a Scope section), kcs.md, cards.jsonl, and
 > work files under the temporary folder. Use the skill's scripts directly. If a command fails, capture the exact
@@ -171,6 +180,8 @@ until findings are recorded, then remove it. Tests are a floor; this audit finds
 
 ## Deprecations
 
-Legacy paths are acknowledged in exactly one place: `MAINTAINERS.md` § Deprecations. Do not add a
-runtime alias or compatibility shim without a removal version in that table. Docs are consolidated
-immediately because they are not runtime contracts.
+Legacy runtime support is acknowledged in exactly one place: `MAINTAINERS.md` § Legacy support and
+deprecations. Keep the behavior read-only and put its parsing in `legacy.py` or
+`cardid.card_source`; do not add a new runtime alias or compatibility shim without a removal
+version in that table. Canonical docs may mention legacy only in that section and in one-line
+adapter comments. Docs are consolidated immediately because they are not runtime contracts.
